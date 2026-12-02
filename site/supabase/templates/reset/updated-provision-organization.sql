@@ -7,6 +7,7 @@
 --   • hist_write allows cleaners to insert clean_start / clean_finished
 --   • sync_task_run_to_room_status trigger (auto-status from task runs)
 --   • media_insert_own allows created_by IS NULL
+--   • guest check-in records, additional guests, and signature media
 --   • service_role gets USAGE + targeted grants on tenant schemas
 --   • assign_template_tasks public RPC
 -- Safe to run on a fresh DB or after a full reset.
@@ -164,7 +165,7 @@ begin
     -- ── Media ─────────────────────────────────────────────────────────────
     create table %1$I.media (
       id               uuid primary key default gen_random_uuid(),
-      kind             text not null check (kind in ('photo','video')),
+      kind             text not null check (kind in ('photo','video','signature')),
       mime_type        text not null,
       size_bytes       int  not null,
       chunk_count      int  default 0,
@@ -190,6 +191,87 @@ begin
     alter table %1$I.room_status_history
       add constraint room_status_history_media_id_fkey
       foreign key (media_id) references %1$I.media(id) on delete set null;
+
+    -- ── Guest Check-In ────────────────────────────────────────────────────
+    create table %1$I.check_in_registration_counters (
+      check_in_date date primary key,
+      last_number integer not null check (last_number > 0)
+    );
+
+    create table %1$I.check_ins (
+      id uuid primary key default gen_random_uuid(),
+      submission_id uuid not null unique,
+      room_id text not null references %1$I.rooms(room_id),
+      status_history_id bigint not null unique references %1$I.room_status_history(id),
+      registration_no text not null unique,
+      guest_name text not null,
+      id_number text not null,
+      phone text not null,
+      address text,
+      emergency_contact text,
+      car_reg text,
+      visit_reason text check (visit_reason in ('business', 'holiday', 'other')),
+      check_in_at timestamptz not null,
+      check_out_at timestamptz not null,
+      amount numeric(12,2) not null check (amount >= 0),
+      currency text not null default 'LKR',
+      payment_status text not null default 'pending'
+        check (payment_status in ('paid', 'partial', 'pending')),
+      terms_accepted boolean not null check (terms_accepted),
+      terms_version text not null,
+      bill_media_id uuid not null references %1$I.media(id),
+      id_media_id uuid references %1$I.media(id),
+      signature_media_id uuid not null references %1$I.media(id),
+      checked_out_at timestamptz,
+      check_out_media_id uuid references %1$I.media(id) on delete set null,
+      checked_out_by uuid references public.profiles(id) on delete set null,
+      created_by uuid references public.profiles(id) on delete set null,
+      created_at timestamptz not null default now(),
+      check (check_out_at > check_in_at),
+      check (checked_out_at is null or checked_out_at >= check_in_at)
+    );
+    create index check_ins_room_created_at_idx
+      on %1$I.check_ins (room_id, created_at desc);
+
+    create table %1$I.check_in_guests (
+      id uuid primary key default gen_random_uuid(),
+      check_in_id uuid not null references %1$I.check_ins(id) on delete cascade,
+      name text not null,
+      id_number text,
+      sort_order integer not null default 0 check (sort_order >= 0),
+      unique (check_in_id, sort_order)
+    );
+    create index check_in_guests_check_in_idx
+      on %1$I.check_in_guests (check_in_id, sort_order);
+
+    create function %1$I.link_room_checkout_to_check_in()
+    returns trigger
+    language plpgsql
+    security definer
+    set search_path = pg_catalog, public
+    as $b$
+    begin
+      if new.status = 'check_out' then
+        update %1$I.check_ins ci
+           set checked_out_at = new.status_time,
+               check_out_media_id = new.media_id,
+               checked_out_by = new.created_by
+         where ci.id = (
+           select open_check_in.id
+             from %1$I.check_ins open_check_in
+            where open_check_in.room_id = new.room_id
+              and open_check_in.checked_out_at is null
+              and open_check_in.check_in_at <= new.status_time
+            order by open_check_in.check_in_at desc, open_check_in.created_at desc
+            limit 1
+         );
+      end if;
+      return new;
+    end
+    $b$;
+    create trigger trg_link_room_checkout_to_check_in
+      after insert on %1$I.room_status_history
+      for each row execute function %1$I.link_room_checkout_to_check_in();
 
     -- ── Task Runs ─────────────────────────────────────────────────────────
     create table %1$I.task_runs (
@@ -249,6 +331,9 @@ begin
     alter table %1$I.task_runs               enable row level security;
     alter table %1$I.media                   enable row level security;
     alter table %1$I.media_chunks            enable row level security;
+    alter table %1$I.check_in_registration_counters enable row level security;
+    alter table %1$I.check_ins enable row level security;
+    alter table %1$I.check_in_guests enable row level security;
 
     -- Members
     create policy members_read on %1$I.members for select using (
@@ -322,7 +407,20 @@ begin
     create policy media_own        on %1$I.media for select
       using (public.in_org(%1$L) and created_by = auth.uid());
     create policy media_insert_own on %1$I.media for insert
-      with check (public.in_org(%1$L) and (created_by = auth.uid() or created_by is null));
+      with check (
+        (public.in_org(%1$L) and created_by = auth.uid())
+        or (public.is_org_staff(%1$L) and created_by is null)
+      );
+
+    -- Guest records and signatures are restricted to organization admins.
+    create policy check_ins_admin_select on %1$I.check_ins for select
+      using (public.is_org_staff(%1$L));
+    create policy check_ins_admin_insert on %1$I.check_ins for insert
+      with check (public.is_org_staff(%1$L));
+    create policy check_in_guests_admin_select on %1$I.check_in_guests for select
+      using (public.is_org_staff(%1$L));
+    create policy check_in_guests_admin_insert on %1$I.check_in_guests for insert
+      with check (public.is_org_staff(%1$L));
 
     -- ── Grants: authenticated ─────────────────────────────────────────────
     grant usage on schema %1$I to authenticated;
@@ -335,6 +433,8 @@ begin
     grant delete on %1$I.members to authenticated;
     grant usage, select on all sequences in schema %1$I to authenticated;
     revoke all on %1$I.media_chunks from authenticated;
+    revoke all on %1$I.check_in_registration_counters from authenticated;
+    revoke insert on %1$I.check_ins, %1$I.check_in_guests from authenticated;
 
     -- ── Grants: service_role (needed for server API routes) ───────────────
     grant usage on schema %1$I to service_role;

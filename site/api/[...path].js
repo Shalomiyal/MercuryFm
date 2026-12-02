@@ -1,4 +1,5 @@
 import changePassword from '../server/handlers/change-password.js'
+import checkInRoom from '../server/handlers/check-in-room.js'
 import createInvite from '../server/handlers/create-invite.js'
 import createOrganization from '../server/handlers/create-organization.js'
 import createUser from '../server/handlers/create-user.js'
@@ -24,6 +25,7 @@ import mediaById from '../server/handlers/media/[id].js'
 
 const ROUTES = {
   'change-password': changePassword,
+  'check-in-room': checkInRoom,
   'create-invite': createInvite,
   'create-organization': createOrganization,
   'create-user': createUser,

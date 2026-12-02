@@ -67,6 +67,16 @@ function IconTaskTracking() {
   )
 }
 
+function IconBookings() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3" y="5" width="18" height="16" rx="2" />
+      <path d="M16 3v4M8 3v4M3 10h18" />
+      <path d="M8 14h3M8 17h6" />
+    </svg>
+  )
+}
+
 function IconSetup() {
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
@@ -210,6 +220,7 @@ export default function AppShell({ role }) {
         title: 'OPERATIONS',
         items: [
           { label: 'Room Tasks', path: '/admin/rooms', icon: IconTracks },
+          { label: 'Bookings', path: '/admin/bookings', icon: IconBookings },
           { label: 'Task Management', path: '/admin/tasks', icon: IconTasks },
           { label: 'Task Tracking', path: '/admin/task-tracking', icon: IconTaskTracking },
           { label: 'Task Chat', path: '/admin/feed', icon: IconFeed },
@@ -463,13 +474,15 @@ export default function AppShell({ role }) {
               ? 'Home'
               : label === 'Room Tasks'
                 ? 'Rooms'
-                : label === 'Task Management' || label === 'My Tasks'
-                  ? 'Tasks'
-                  : label === 'Activity History'
-                    ? 'History'
-                    : label === 'Task Chat'
-                      ? 'Chat'
-                      : label.split(' ')[0]
+                : label === 'Bookings'
+                  ? 'Bookings'
+                  : label === 'Task Management' || label === 'My Tasks'
+                    ? 'Tasks'
+                    : label === 'Activity History'
+                      ? 'History'
+                      : label === 'Task Chat'
+                        ? 'Chat'
+                        : label.split(' ')[0]
           return (
             <NavLink
               key={path}

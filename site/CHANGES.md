@@ -8,6 +8,70 @@ Status meanings:
 - **ADDED** — implemented in this pass.
 - **SKIPPED — reason** — intentionally not done, with the reason and the file to check where relevant.
 
+## Digital guest check-in — Phase 1 (database)
+
+| Item | Status | Files touched |
+| --- | --- | --- |
+| Tenant check-in, additional-guest, and daily registration-counter tables; guest/media relationships and constraints | ADDED | `supabase/migrations/20261202171000_guest_check_ins.sql`, `docs/platform.sql`, `supabase/templates/reset/updated-provision-organization.sql` |
+| Atomic `public.check_in_room()` RPC with room readiness lock, transaction rollback, registration numbering, guest inserts, and status-history trigger integration | ADDED | `supabase/migrations/20261202171000_guest_check_ins.sql`, `docs/platform.sql` |
+| Admin-only RLS for guest records and signatures; admin-only null-creator media inserts | ADDED | `supabase/migrations/20261202171000_guest_check_ins.sql`, `docs/platform.sql`, `supabase/templates/reset/updated-provision-organization.sql` |
+| Migration instructions and the narrow media-kind constraint replacement exception | ADDED | `docs/MIGRATIONS.md` |
+| Existing `work-media` storage policy review | VERIFIED — unchanged | `supabase/templates/reset/work-media-storage.sql` |
+
+The current storage read policy grants organization-wide reads only through
+`public.is_org_staff()` (org admins/admins). Other users can read only objects
+whose path is under their own user ID. Check-in media uploaded by an admin is
+therefore not readable by cleaners under the checked-in policy.
+
+## Digital guest check-in — Phase 2 (backend)
+
+| Item | Status | Files touched |
+| --- | --- | --- |
+| Bearer-authenticated check-in handler, server-derived actor ID, admin-role gate, field/date/NIC/phone/media validation, and SQL RPC call | ADDED | `server/handlers/check-in-room.js` |
+| API route registration and client request wrapper | ADDED | `api/[...path].js`, `src/lib/rooms.js` |
+| Local Vite API routing | VERIFIED — no config change needed | `vite.config.js` |
+
+The handler requires a stable `submissionId` UUID so retries can reuse the
+database RPC's idempotency key. Datetime-local values without an offset are
+interpreted as Sri Lanka time; timestamp values with offsets are normalized to
+UTC.
+
+## Digital guest check-in — Phase 3 (media)
+
+| Item | Status | Files touched |
+| --- | --- | --- |
+| Shared room-media upload path now supports `signature` PNG metadata and upload | ADDED | `src/lib/media.js` |
+| Signature upload requires a saved media row and removes uploaded storage objects if metadata creation fails | ADDED | `src/lib/media.js` |
+| Photo uploads continue to return their media ID; `requireMediaId` is available for check-in photo uploads | VERIFIED / ADDED | `src/lib/media.js` |
+
+`uploadRoomStatusMedia()` already returned the media ID for each photo; the
+existing form only retained the Bill photo's ID. Phase 5 will wire both photo
+IDs into the guest check-in payload.
+
+## Digital guest check-in — Phase 4 (signature pad)
+
+| Item | Status | Files touched |
+| --- | --- | --- |
+| Responsive customer signature overlay with DPR-aware canvas resizing, stroke preservation, trimmed PNG export, and scroll locking | ADDED | `src/components/ui/SignaturePad.jsx`, `src/styles.css` |
+| Topmost-dialog focus, Tab trap, and Escape handling for the signature overlay | ADDED | `src/components/ui/DialogA11y.jsx` |
+| `react-signature-canvas` dependency | ADDED | `package.json`, `package-lock.json` |
+
+## Digital guest check-in — Phase 5 (form integration)
+
+| Item | Status | Files touched |
+| --- | --- | --- |
+| Check-in modal now captures guest details, extra guests, stay/payment values, accepted terms, and customer signature | ADDED | `src/pages/RoomStatusPage.jsx`, `src/lib/checkInForm.js` |
+| Sri Lankan NIC/passport, phone, amount, dates, terms, and guest-count validation with inline errors | ADDED | `src/lib/checkInForm.js`, `src/pages/RoomStatusPage.jsx` |
+| Bill, optional ID, and signature uploads occur in order; media IDs and the submission ID are reused when retrying the database request | ADDED | `src/pages/RoomStatusPage.jsx` |
+| Check-in modal uses a single-column mobile layout, 16px form controls, scrollable content, and a persistent action footer | ADDED | `src/pages/RoomStatusPage.jsx`, `src/styles.css` |
+| Check-in tooltip states that the ID photo is optional | FIXED | `src/pages/RoomStatusPage.jsx` |
+
+Successful uploads are retained after a database error so retry does not upload
+them again. Cleanup of uploads abandoned by closing the modal or retaking a
+photo is not implemented; safely removing those storage objects and media rows
+requires a server-side cleanup operation. Existing media upload failure cleanup
+still removes storage objects when media metadata cannot be saved.
+
 ## Baseline (verified, no rewrite)
 
 | Item | Status | Files touched |
@@ -112,7 +176,7 @@ Status meanings:
 
 ## Manual steps required after this pass
 
-1. Run the seven new migrations in `supabase/migrations/` in timestamp order, then `npm run check:supabase` (expect `MISSING_RPCS: (none)`).
+1. Run the migrations in `supabase/migrations/` in timestamp order, including `20261202171000_guest_check_ins.sql` and `20261202180000_check_out_booking_details.sql`, then `npm run check:supabase` (expect `MISSING_RPCS: (none)`).
 2. Set environment variables **by name only** in Vercel and locally: `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `SUPABASE_JWKS_URL`, `SUPABASE_DB_URL`, optional SMTP names, optional Turnstile names. Keep `VITE_API_BASE_URL` empty.
 3. Rotate the previously exposed database password, SMTP credentials, and shared Supabase secret key at their providers before going live.
 4. In Supabase Auth: enable Email, disable Phone/SMS, set the Site URL and redirect allowlist (including `/auth/callback`), and configure a verified SMTP sender. Replace any email template that says NIC is a password.
@@ -129,3 +193,12 @@ Status meanings:
 | New idempotent assignment RPC returns one `bigint` assignment id and must be executable by `authenticated` | `supabase/migrations/20261124120600_idempotent_template_assignment.sql`, `src/pages/DailyTasksPage.jsx` |
 | Status colour palette is duplicated in earlier rules; appended rules are authoritative because they appear last in the file | `src/styles.css` |
 | Archived README sections describe the retired magic-link/NIC-password flow and are superseded by the section at the top | `README.md` |
+
+## Bookings page
+
+| Item | Status | Files touched |
+| --- | --- | --- |
+| Admin-only `/admin/bookings` route, Operations navigation item, and document title | ADDED | `src/App.jsx`, `src/components/AppShell.jsx`, `src/components/DocumentTitle.jsx` |
+| Responsive bookings list with guest/stay/payment/terms details, additional guests, search/date/status filters, and protected media previews | ADDED | `src/pages/BookingsPage.jsx`, `src/styles.css` |
+| Actual checkout time, actor, and checkout photo linked to the active check-in by the room status-history trigger | ADDED | `supabase/migrations/20261202180000_check_out_booking_details.sql`, `docs/platform.sql`, `supabase/templates/reset/updated-provision-organization.sql` |
+| Existing checkout history backfill and migration instructions | ADDED | `supabase/migrations/20261202180000_check_out_booking_details.sql`, `docs/MIGRATIONS.md` |

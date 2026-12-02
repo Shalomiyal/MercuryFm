@@ -2,10 +2,15 @@
 
 ## Rules
 
-- Existing `.sql` files are historical baseline scripts and are never edited.
+- Existing migration files are historical and are never edited. Maintained
+  bootstrap/provisioning definitions (`docs/platform.sql` and
+  `supabase/templates/reset/updated-provision-organization.sql`) must stay
+  aligned with new tenant objects.
 - Every change after this point is a **new, timestamped, idempotent** file in
   `supabase/migrations/`. These files use `create or replace` / `if not exists`,
-  contain no `drop` statements, and are safe to re-run.
+  avoid `drop` statements, and are safe to re-run. A narrowly scoped exception
+  is permitted when replacing a check constraint is necessary to widen its
+  allowed values; the migration must preserve existing rows and explain why.
 - Migrations are applied in timestamp order. If a fix is needed, add a newer
   timestamped file rather than editing an older one.
 - New code must work before and after a migration. Client code and API handlers
@@ -44,6 +49,8 @@ Verify the baseline with `npm run check:supabase`. `MISSING_RPCS` should print
 | 5 | `20261124120400_auth_context.sql` | `public.get_my_context()` returns profile, schema, and tenant user in one startup call. NIC is deliberately omitted. The client falls back to the older three-call path. |
 | 6 | `20261124120500_dashboard_counts.sql` | `public.get_dashboard_counts(date)` aggregates room and task counters in the database. The dashboard falls back to client-side counting if missing. |
 | 7 | `20261124120600_idempotent_template_assignment.sql` | `public.assign_template_tasks(date, uuid, bigint)` reuses an existing assignment on the unique `(work_date, cleaner_id, template_id)` key and copies template tasks only once. The client falls back to a read-then-insert path if missing. |
+| 8 | `20261202171000_guest_check_ins.sql` | Tenant check-in and additional-guest tables, admin-only RLS, `signature` media kind, concurrency-safe registration numbers, and the transactional `public.check_in_room()` RPC. |
+| 9 | `20261202180000_check_out_booking_details.sql` | Captures actual checkout time, checkout media and actor on the matching check-in; backfills existing history where a matching checkout can be identified. |
 
 Apply them with the Supabase CLI:
 
@@ -54,6 +61,29 @@ supabase db push
 
 or paste each file into the Supabase SQL Editor in the order shown. A rerun of
 an already-applied migration is harmless.
+
+For existing organizations, apply
+`supabase/migrations/20261202171000_guest_check_ins.sql` once after the
+prerequisite tenant/media migrations. It iterates over `public.organizations`,
+adds the missing room-history media column/FK when needed, and creates the
+tenant check-in objects. It fails explicitly if an organization is missing its
+tenant `media` or `room_status_history` table. For a fresh database,
+`docs/platform.sql` creates the tenant objects and public RPC. When adding this
+to an existing deployment, also apply the updated
+`supabase/templates/reset/updated-provision-organization.sql` so the stored
+`public.provision_organization()` creates the tenant tables for organizations
+provisioned after rollout.
+
+Then apply `supabase/migrations/20261202180000_check_out_booking_details.sql`
+after the guest check-in migration. It adds actual checkout details to each
+tenant's `check_ins` table, installs a trigger that links new `check_out`
+history rows to the latest open check-in for that room, and backfills matching
+historical checkout events. The maintained bootstrap SQL includes the same
+columns and trigger for newly provisioned organizations.
+
+The guest-check-in migration drops and recreates only the tenant
+`media_kind_check` constraint so it can also allow `signature`. Existing
+`photo`/`video` rows are not changed or removed.
 
 ## Verification
 

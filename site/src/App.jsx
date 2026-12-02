@@ -9,6 +9,7 @@ const LoginPage = lazy(() => import('./pages/LoginPage'))
 const RoomStatusPage = lazy(() => import('./pages/RoomStatusPage'))
 const DailyTasksPage = lazy(() => import('./pages/DailyTasksPage'))
 const TaskTrackingPage = lazy(() => import('./pages/TaskTrackingPage'))
+const BookingsPage = lazy(() => import('./pages/BookingsPage'))
 const WorkFeedPage = lazy(() => import('./pages/WorkFeedPage'))
 const CleanerTasksPage = lazy(() => import('./pages/CleanerTasksPage'))
 const CleanerHistoryPage = lazy(() => import('./pages/CleanerHistoryPage'))
@@ -52,6 +53,7 @@ export default function App() {
             <Route element={<AppShell role="admin" />}>
               <Route path="/admin" element={<DashboardPage />} />
               <Route path="/admin/rooms" element={<RoomStatusPage />} />
+              <Route path="/admin/bookings" element={<BookingsPage />} />
               <Route path="/admin/tasks" element={<DailyTasksPage />} />
               <Route path="/admin/task-tracking" element={<TaskTrackingPage />} />
               <Route path="/admin/feed" element={<WorkFeedPage />} />

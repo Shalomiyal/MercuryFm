@@ -1,27 +1,33 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from '../contexts/AuthContext'
 import { useDataRefresh } from '../contexts/DataRefreshContext'
 import { usePagination } from '../hooks/usePagination'
 import { db, resolveMySchema } from '../lib/db'
 import { supabase } from '../lib/supabase'
 import { formatDateTime, friendlyError } from '../lib/format'
-import { ROOM_STATUSES, setRoomStatus, statusLabel } from '../lib/rooms'
+import { checkInRoom, ROOM_STATUSES, setRoomStatus, statusLabel } from '../lib/rooms'
 import {
   compressPhoto,
   generatePhotoThumbnail,
   getImageDimensions,
   uploadRoomStatusMedia,
+  uploadSignature,
 } from '../lib/media'
 import CameraCapture from '../components/ui/CameraCapture'
 import DataTable from '../components/ui/DataTable'
 import EmptyState from '../components/ui/EmptyState'
 import LoadMoreButton from '../components/ui/LoadMoreButton'
 import PageHeader from '../components/ui/PageHeader'
+import SignaturePad from '../components/ui/SignaturePad'
 import StatCard from '../components/ui/StatCard'
 import StatusBadge from '../components/ui/StatusBadge'
 import { useToast } from '../components/ui/ToastProvider'
-
-const CHECKIN_SLOT_LABELS = ['Photo 1: Bill', 'Photo 2: ID']
+import {
+  buildCheckInPayload,
+  createCheckInForm,
+  createCheckInSubmissionId,
+  validateCheckInForm,
+} from '../lib/checkInForm'
 
 export default function RoomStatusPage() {
   const { profile, schemaName } = useAuth()
@@ -45,6 +51,14 @@ export default function RoomStatusPage() {
   const [saving, setSaving] = useState(false)
   const [uploadProgress, setUploadProgress] = useState(0)
   const [formError, setFormError] = useState('')
+  const [checkInForm, setCheckInForm] = useState(createCheckInForm)
+  const [checkInErrors, setCheckInErrors] = useState({})
+  const [signature, setSignature] = useState(null)
+  const [signatureOpen, setSignatureOpen] = useState(false)
+  const [retryPayload, setRetryPayload] = useState(null)
+  const submissionIdRef = useRef(null)
+  const uploadedMediaIdsRef = useRef({ bill: null, idPhoto: null, signature: null })
+  const checkInFieldRefs = useRef({})
 
   // History modal state
   const [historyRoom, setHistoryRoom] = useState(null)
@@ -54,6 +68,18 @@ export default function RoomStatusPage() {
 
   const canManageStatus =
     profile?.role === 'org_admin' || profile?.role === 'admin'
+
+  function resetCheckInState() {
+    if (signature?.previewUrl) URL.revokeObjectURL(signature.previewUrl)
+    setCheckInForm(createCheckInForm())
+    setCheckInErrors({})
+    setSignature(null)
+    setSignatureOpen(false)
+    setRetryPayload(null)
+    submissionIdRef.current = null
+    uploadedMediaIdsRef.current = { bill: null, idPhoto: null, signature: null }
+    checkInFieldRefs.current = {}
+  }
 
   const loadRooms = useCallback(async () => {
     setLoading(true)
@@ -132,18 +158,28 @@ export default function RoomStatusPage() {
     setActiveSlot(0)
     setUploadProgress(0)
     setFormError('')
+    resetCheckInState()
   }
 
   function closeActionModal() {
     photos.forEach((p) => {
       if (p?.previewUrl) URL.revokeObjectURL(p.previewUrl)
     })
+    if (signature?.previewUrl) URL.revokeObjectURL(signature.previewUrl)
     setActionRoom(null)
     setActionType(null)
     setPhotos([])
     setActiveSlot(0)
     setUploadProgress(0)
     setFormError('')
+    setCheckInForm(createCheckInForm())
+    setCheckInErrors({})
+    setSignature(null)
+    setSignatureOpen(false)
+    setRetryPayload(null)
+    submissionIdRef.current = null
+    uploadedMediaIdsRef.current = { bill: null, idPhoto: null, signature: null }
+    checkInFieldRefs.current = {}
   }
 
   async function handlePhotoCapture(slotIndex, file) {
@@ -156,6 +192,7 @@ export default function RoomStatusPage() {
         generatePhotoThumbnail(compressed),
       ])
       const previewUrl = URL.createObjectURL(compressed)
+      uploadedMediaIdsRef.current[slotIndex === 0 ? 'bill' : 'idPhoto'] = null
 
       setPhotos((prev) => {
         const next = [...prev]
@@ -171,6 +208,7 @@ export default function RoomStatusPage() {
         }
         return next
       })
+      setCheckInErrors((prev) => ({ ...prev, bill: '' }))
 
     } catch (err) {
       setFormError(friendlyError(err))
@@ -178,6 +216,7 @@ export default function RoomStatusPage() {
   }
 
   function handleRetake(slotIndex) {
+    uploadedMediaIdsRef.current[slotIndex === 0 ? 'bill' : 'idPhoto'] = null
     setPhotos((prev) => {
       const next = [...prev]
       if (next[slotIndex]?.previewUrl) {
@@ -189,10 +228,181 @@ export default function RoomStatusPage() {
     setActiveSlot(slotIndex)
   }
 
+  function updateCheckInField(field, value) {
+    setCheckInForm((prev) => ({ ...prev, [field]: value }))
+    setCheckInErrors((prev) => ({ ...prev, [field]: '' }))
+  }
+
+  function validateCheckInField(field) {
+    const errors = validateCheckInForm(checkInForm, {
+      hasBill: Boolean(photos[0]?.file),
+      hasSignature: Boolean(signature?.blob),
+    })
+    setCheckInErrors((prev) => ({ ...prev, [field]: errors[field] || '' }))
+  }
+
+  function updateAdditionalGuest(index, field, value) {
+    setCheckInForm((prev) => ({
+      ...prev,
+      extraGuests: prev.extraGuests.map((guest, guestIndex) =>
+        guestIndex === index ? { ...guest, [field]: value } : guest,
+      ),
+    }))
+    setCheckInErrors((prev) => ({ ...prev, [`extraGuests.${index}.${field}`]: '' }))
+  }
+
+  function removeAdditionalGuest(index) {
+    setCheckInForm((prev) => ({
+      ...prev,
+      extraGuests: prev.extraGuests.filter((_, guestIndex) => guestIndex !== index),
+    }))
+    setCheckInErrors((prev) => Object.fromEntries(
+      Object.entries(prev).filter(([key]) => !key.startsWith('extraGuests.')),
+    ))
+  }
+
+  function focusFirstCheckInError(errors) {
+    const firstError = Object.keys(errors)[0]
+    if (!firstError) return
+    const target = checkInFieldRefs.current[firstError] ||
+      checkInFieldRefs.current[firstError.split('.')[0]]
+    window.requestAnimationFrame(() => target?.focus())
+  }
+
+  function handleSignatureSave(blob, previewUrl) {
+    if (signature?.previewUrl) URL.revokeObjectURL(signature.previewUrl)
+    uploadedMediaIdsRef.current.signature = null
+    setSignature({ blob, previewUrl, mediaId: null })
+    setCheckInErrors((prev) => ({ ...prev, signature: '' }))
+    setSignatureOpen(false)
+  }
+
+  function removeSignature() {
+    if (signature?.previewUrl) URL.revokeObjectURL(signature.previewUrl)
+    uploadedMediaIdsRef.current.signature = null
+    setSignature(null)
+    setCheckInErrors((prev) => ({ ...prev, signature: 'Customer signature is required.' }))
+  }
+
+  async function submitCheckInPayload(payload) {
+    setRetryPayload(payload)
+    setUploadProgress(90)
+    try {
+      const result = await checkInRoom(payload)
+      setUploadProgress(100)
+      toast(`Check-in complete. Registration ${result.registrationNo}.`, { tone: 'success' })
+      closeActionModal()
+      await loadRooms()
+    } catch (err) {
+      setFormError(friendlyError(err))
+      if (err?.status >= 400 && err.status < 500) {
+        setRetryPayload(null)
+        submissionIdRef.current = null
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleCheckInSubmit() {
+    setFormError('')
+    if (retryPayload) {
+      setSaving(true)
+      await submitCheckInPayload(retryPayload)
+      return
+    }
+
+    const errors = validateCheckInForm(checkInForm, {
+      hasBill: Boolean(photos[0]?.file),
+      hasSignature: Boolean(signature?.blob),
+    })
+    setCheckInErrors(errors)
+    if (Object.keys(errors).length > 0) {
+      setFormError('Please review the highlighted check-in details.')
+      focusFirstCheckInError(errors)
+      return
+    }
+
+    setSaving(true)
+    setUploadProgress(5)
+    try {
+      const activeSchema = schemaName || (await resolveMySchema())
+      const userId = profile?.id
+      if (!userId) throw new Error('Your staff profile could not be verified. Please sign in again.')
+
+      const uploadPhoto = async (slotIndex, photo) => {
+        const key = slotIndex === 0 ? 'bill' : 'idPhoto'
+        if (uploadedMediaIdsRef.current[key]) return uploadedMediaIdsRef.current[key]
+
+        const result = await uploadRoomStatusMedia({
+          file: photo.file,
+          thumbFile: photo.thumbFile,
+          schemaName: activeSchema,
+          userId,
+          roomId: actionRoom.room_id,
+          status: 'check_in',
+          index: slotIndex + 1,
+          width: photo.width,
+          height: photo.height,
+          requireMediaId: true,
+          onProgress: (progress) => setUploadProgress((current) =>
+            Math.max(current, Math.min(75, 5 + progress * (slotIndex === 0 ? 0.25 : 0.2))),
+          ),
+        })
+        if (!result?.mediaId) throw new Error('Photo metadata could not be saved. Please retry.')
+        uploadedMediaIdsRef.current[key] = result.mediaId
+        setPhotos((prev) => prev.map((item, index) =>
+          index === slotIndex ? { ...item, mediaId: result.mediaId } : item,
+        ))
+        return result.mediaId
+      }
+
+      const billMediaId = await uploadPhoto(0, photos[0])
+      setUploadProgress(35)
+      const idMediaId = photos[1]?.file
+        ? await uploadPhoto(1, photos[1])
+        : null
+      setUploadProgress(55)
+
+      let signatureMediaId = uploadedMediaIdsRef.current.signature || signature?.mediaId
+      if (!signatureMediaId) {
+        const result = await uploadSignature(signature.blob, {
+          roomId: actionRoom.room_id,
+          schemaName: activeSchema,
+          userId,
+          onProgress: (progress) => setUploadProgress(Math.min(80, 55 + progress * 0.25)),
+        })
+        if (!result?.mediaId) throw new Error('Signature metadata could not be saved. Please retry.')
+        signatureMediaId = result.mediaId
+        uploadedMediaIdsRef.current.signature = signatureMediaId
+        setSignature((prev) => ({ ...prev, mediaId: signatureMediaId }))
+      }
+
+      const submissionId = submissionIdRef.current || createCheckInSubmissionId()
+      submissionIdRef.current = submissionId
+      const payload = buildCheckInPayload(checkInForm, {
+        submissionId,
+        roomId: actionRoom.room_id,
+        billMediaId,
+        idMediaId,
+        signatureMediaId,
+      })
+      await submitCheckInPayload(payload)
+    } catch (err) {
+      setFormError(friendlyError(err))
+      setSaving(false)
+    }
+  }
+
   async function handleSaveAction(event) {
     event?.preventDefault()
     if (saving) return
     setFormError('')
+
+    if (actionType === 'check_in') {
+      await handleCheckInSubmit()
+      return
+    }
 
     if (!photos[0]?.file) {
       setFormError(actionType === 'check_in'
@@ -353,7 +563,7 @@ export default function RoomStatusPage() {
               type="button"
               className="primary-button"
               onClick={() => openActionModal(room, 'check_in')}
-              title="Guest check-in (2 photos required)"
+              title="Guest check-in (Bill photo required; ID photo optional)"
             >
               Check In
             </button>
@@ -445,10 +655,21 @@ export default function RoomStatusPage() {
     },
   ]
 
-  const photoSlotCount = actionType === 'check_in' ? 2 : 1
   const requiredPhotoCount = 1
   const capturedCount = photos[0]?.file ? 1 : 0
   const allPhotosCaptured = capturedCount === requiredPhotoCount
+  const checkInRequiredDetailsPresent = Boolean(
+    checkInForm.guestName.trim() &&
+    checkInForm.idNumber.trim() &&
+    checkInForm.phone.trim() &&
+    checkInForm.checkInAt &&
+    checkInForm.checkOutAt &&
+    checkInForm.amount.trim() &&
+    checkInForm.termsAccepted &&
+    signature?.blob &&
+    photos[0]?.file &&
+    checkInForm.extraGuests.every((guest) => guest.name.trim()),
+  )
 
   return (
     <section className="content-page">
@@ -521,13 +742,19 @@ export default function RoomStatusPage() {
 
       {/* Action Modal for check-in bill and optional ID photos, checkout, or ready inspection */}
       {actionRoom && actionType && (
-        <div className="modal-backdrop" role="presentation" onMouseDown={closeActionModal}>
+        <div
+          className={`modal-backdrop ${actionType === 'check_in' ? 'check-in-backdrop' : ''}`}
+          role="presentation"
+          onMouseDown={() => {
+            if (!saving) closeActionModal()
+          }}
+        >
           <section
-            className="modal-sheet"
+            className={`modal-sheet ${actionType === 'check_in' ? 'check-in-modal-sheet' : ''}`}
             role="dialog"
             aria-modal="true"
             aria-labelledby="action-modal-title"
-            style={{ maxWidth: 560 }}
+            style={{ maxWidth: actionType === 'check_in' ? 760 : 560 }}
             onMouseDown={(event) => event.stopPropagation()}
           >
             <div className="modal-heading">
@@ -544,145 +771,536 @@ export default function RoomStatusPage() {
                   {actionType === 'ready' && 'Verify cleaning and upload 1 photo to certify room is ready.'}
                 </p>
               </div>
-              <button type="button" className="icon-button" aria-label="Close" onClick={closeActionModal}>×</button>
+              <button type="button" className="icon-button" aria-label="Close" disabled={saving} onClick={closeActionModal}>×</button>
             </div>
 
-            <form className="status-form" onSubmit={handleSaveAction} noValidate>
-              {/* Required photo counter */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                <span className="field-label" style={{ margin: 0 }}>
-                  Required Photos ({capturedCount} of {requiredPhotoCount})
-                </span>
-                <span
-                  style={{
-                    fontSize: '12px',
-                    fontWeight: 600,
-                    color: allPhotosCaptured ? 'var(--color-success, #10b981)' : 'var(--color-warning, #f59e0b)',
-                  }}
-                >
-                  {allPhotosCaptured ? '✓ Required photo ready' : `Capture ${requiredPhotoCount - capturedCount} more`}
-                </span>
-              </div>
+            <form
+              className={`status-form ${actionType === 'check_in' ? 'check-in-status-form' : ''}`}
+              onSubmit={handleSaveAction}
+              noValidate
+            >
+              <fieldset
+                className="status-form-fieldset"
+                disabled={actionType === 'check_in' && (saving || Boolean(retryPayload))}
+                aria-label={actionType === 'check_in' ? 'Guest check-in details' : 'Room status photo'}
+              >
+                {actionType === 'check_in' && (
+                  <p className="check-in-submit-hint">
+                    Required: Bill photo, guest details, amount, terms agreement, and customer signature. Scroll down to complete the remaining sections.
+                  </p>
+                )}
 
-              {/* Slot Cards */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                {Array.from({ length: photoSlotCount }).map((_, slotIndex) => {
-                  const slotLabel = actionType === 'check_in'
-                    ? CHECKIN_SLOT_LABELS[slotIndex]
-                    : actionType === 'check_out'
-                      ? 'Checkout Condition Photo'
-                      : 'Ready Inspection Photo'
-                  const capturedPhoto = photos[slotIndex]
-                  const isSlotActive = activeSlot === slotIndex
+                {actionType !== 'check_in' && (
+                  <div className="check-in-submit-hint">
+                    Required photos ({capturedCount} of {requiredPhotoCount})
+                  </div>
+                )}
 
-                  return (
-                    <div
-                      key={`slot-${slotIndex}`}
-                      style={{
-                        border: '1px solid var(--color-border)',
-                        borderRadius: 'var(--radius-md, 8px)',
-                        padding: 12,
-                        background: isSlotActive ? 'var(--color-surface, #1e2029)' : 'var(--color-surface-subtle, #14161f)',
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                        <span style={{ fontSize: '13px', fontWeight: 600 }}>{slotLabel}</span>
-                        {capturedPhoto?.file ? (
-                          <span style={{ fontSize: '12px', color: 'var(--color-success, #10b981)', fontWeight: 600 }}>
-                            ✓ Captured
-                          </span>
-                        ) : (
-                          <span style={{ fontSize: '12px', color: 'var(--color-muted)' }}>
-                            {actionType === 'check_in' && slotIndex === 1 ? 'Optional' : 'Required'}
-                          </span>
-                        )}
-                      </div>
-
-                      {capturedPhoto?.file ? (
-                        <div className="upload-preview-box">
-                          <div className="upload-preview-header" style={{ marginBottom: 8 }}>
-                            <span className="upload-ready" style={{ fontSize: '12px' }}>Photo ready to upload</span>
-                            <button
-                              type="button"
-                              className="secondary-button"
-                              disabled={saving}
-                              style={{ padding: '4px 8px', fontSize: '12px' }}
-                              onClick={() => handleRetake(slotIndex)}
-                            >
-                              Retake
-                            </button>
-                          </div>
-                          {capturedPhoto.previewUrl && (
-                            <img
-                              src={capturedPhoto.previewUrl}
-                              alt={`Slot ${slotIndex + 1} preview`}
-                              className="cleaner-media-img"
-                              style={{ maxHeight: 200, width: '100%', objectFit: 'cover', borderRadius: 6 }}
-                            />
-                          )}
-                        </div>
-                      ) : isSlotActive ? (
-                        <div>
-                          <CameraCapture
-                            mode="photo"
-                            stampLabel={`Room ${actionRoom.room_id} · ${actionType === 'check_in' ? (slotIndex === 0 ? 'Check-in Bill' : 'Check-in ID') : actionType === 'check_out' ? 'Check-out' : 'Ready'}`}
-                            disabled={saving}
-                            onCapture={(capturedFile) => handlePhotoCapture(slotIndex, capturedFile)}
-                          />
-                          <p className="upload-help" style={{ marginTop: 6, textAlign: 'center' }}>
-                            Take a live photo using your camera. Gallery uploads are disabled.
-                          </p>
-                        </div>
-                      ) : (
-                        <div style={{ textAlign: 'center', padding: '12px 0' }}>
+                {actionType === 'check_in' && (
+                  <div className="check-in-photo-grid">
+                  <div className="check-in-photo-card" id="check-in-bill-card" tabIndex={-1}
+                    ref={(element) => { checkInFieldRefs.current.bill = element }}>
+                    <div className="check-in-photo-heading">
+                      <strong>Photo 1: Bill <span className="required-mark">*</span></strong>
+                      <span className="check-in-required-label">Required</span>
+                    </div>
+                    {photos[0]?.file ? (
+                      <div className="upload-preview-box">
+                        <div className="upload-preview-header">
+                          <span className="upload-ready">Bill photo ready</span>
                           <button
                             type="button"
                             className="secondary-button"
-                            style={{ fontSize: '13px' }}
-                            onClick={() => setActiveSlot(slotIndex)}
+                            disabled={saving}
+                            onClick={() => handleRetake(0)}
                           >
-                            📷 Take {slotLabel}
+                            Retake
                           </button>
                         </div>
+                        {photos[0].previewUrl && (
+                          <img src={photos[0].previewUrl} alt="Bill photo preview" className="check-in-photo-preview" />
+                        )}
+                      </div>
+                    ) : (
+                      <>
+                        <CameraCapture
+                          mode="photo"
+                          stampLabel={`Room ${actionRoom.room_id} · Check-in Bill`}
+                          disabled={saving}
+                          onCapture={(capturedFile) => handlePhotoCapture(0, capturedFile)}
+                        />
+                        <p className="upload-help">Take a live photo of the bill. Gallery uploads are disabled.</p>
+                      </>
+                    )}
+                    {checkInErrors.bill && <p className="field-error" role="alert">{checkInErrors.bill}</p>}
+                  </div>
+
+                  <div className="check-in-photo-card">
+                    <div className="check-in-photo-heading">
+                      <strong>Photo 2: ID</strong>
+                      <span className="check-in-optional-label">Optional</span>
+                    </div>
+                    {photos[1]?.file ? (
+                      <div className="upload-preview-box">
+                        <div className="upload-preview-header">
+                          <span className="upload-ready">ID photo ready</span>
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            disabled={saving}
+                            onClick={() => handleRetake(1)}
+                          >
+                            Retake
+                          </button>
+                        </div>
+                        {photos[1].previewUrl && (
+                          <img src={photos[1].previewUrl} alt="ID photo preview" className="check-in-photo-preview" />
+                        )}
+                      </div>
+                    ) : activeSlot === 1 ? (
+                      <>
+                        <CameraCapture
+                          mode="photo"
+                          stampLabel={`Room ${actionRoom.room_id} · Check-in ID`}
+                          disabled={saving}
+                          onCapture={(capturedFile) => handlePhotoCapture(1, capturedFile)}
+                        />
+                        <p className="upload-help">Take a live ID photo. You can also leave this blank.</p>
+                      </>
+                    ) : (
+                      <button type="button" className="secondary-button" onClick={() => setActiveSlot(1)}>
+                        Take optional ID photo
+                      </button>
+                    )}
+                  </div>
+                  </div>
+                )}
+
+                {actionType !== 'check_in' && (
+                  <div className="check-in-photo-grid">
+                    <div className="check-in-photo-card">
+                      <div className="check-in-photo-heading">
+                        <strong>{actionType === 'check_out' ? 'Checkout Condition Photo' : 'Ready Inspection Photo'}</strong>
+                        <span className="check-in-required-label">Required</span>
+                      </div>
+                      {photos[0]?.file ? (
+                        <div className="upload-preview-box">
+                          <div className="upload-preview-header">
+                            <span className="upload-ready">Photo ready to upload</span>
+                            <button type="button" className="secondary-button" disabled={saving} onClick={() => handleRetake(0)}>
+                              Retake
+                            </button>
+                          </div>
+                          {photos[0].previewUrl && (
+                            <img src={photos[0].previewUrl} alt="Room inspection preview" className="check-in-photo-preview" />
+                          )}
+                        </div>
+                      ) : (
+                        <>
+                          <CameraCapture
+                            mode="photo"
+                            stampLabel={`Room ${actionRoom.room_id} · ${actionType === 'check_out' ? 'Check-out' : 'Ready'}`}
+                            disabled={saving}
+                            onCapture={(capturedFile) => handlePhotoCapture(0, capturedFile)}
+                          />
+                          <p className="upload-help">Take a live photo using your camera. Gallery uploads are disabled.</p>
+                        </>
                       )}
                     </div>
-                  )
-                })}
-              </div>
+                  </div>
+                )}
+
+                {actionType === 'check_in' && (
+                  <>
+                    <section className="check-in-section" aria-labelledby="guest-details-heading">
+                      <h3 id="guest-details-heading">Guest Details</h3>
+                      <div className="check-in-grid">
+                        <label className="check-in-field" htmlFor="check-in-guest-name">
+                          <span>Guest Name <span className="required-mark">*</span></span>
+                          <input
+                            ref={(element) => { checkInFieldRefs.current.guestName = element }}
+                            id="check-in-guest-name"
+                            name="guestName"
+                            value={checkInForm.guestName}
+                            onChange={(event) => updateCheckInField('guestName', event.target.value)}
+                            onBlur={() => validateCheckInField('guestName')}
+                            maxLength={150}
+                            autoComplete="name"
+                            required
+                            aria-invalid={Boolean(checkInErrors.guestName)}
+                            aria-describedby={checkInErrors.guestName ? 'check-in-error-guest-name' : undefined}
+                          />
+                          {checkInErrors.guestName && <small className="field-error" id="check-in-error-guest-name">{checkInErrors.guestName}</small>}
+                        </label>
+
+                        <label className="check-in-field" htmlFor="check-in-id-number">
+                          <span>NIC / Passport No <span className="required-mark">*</span></span>
+                          <input
+                            ref={(element) => { checkInFieldRefs.current.idNumber = element }}
+                            id="check-in-id-number"
+                            name="idNumber"
+                            value={checkInForm.idNumber}
+                            onChange={(event) => updateCheckInField('idNumber', event.target.value)}
+                            onBlur={() => validateCheckInField('idNumber')}
+                            maxLength={40}
+                            autoComplete="off"
+                            required
+                            aria-invalid={Boolean(checkInErrors.idNumber)}
+                            aria-describedby={checkInErrors.idNumber ? 'check-in-error-id-number' : undefined}
+                          />
+                          {checkInErrors.idNumber && <small className="field-error" id="check-in-error-id-number">{checkInErrors.idNumber}</small>}
+                        </label>
+
+                        <label className="check-in-field" htmlFor="check-in-phone">
+                          <span>Tel No <span className="required-mark">*</span></span>
+                          <input
+                            ref={(element) => { checkInFieldRefs.current.phone = element }}
+                            id="check-in-phone"
+                            name="phone"
+                            type="tel"
+                            value={checkInForm.phone}
+                            onChange={(event) => updateCheckInField('phone', event.target.value)}
+                            onBlur={() => validateCheckInField('phone')}
+                            maxLength={20}
+                            autoComplete="tel"
+                            inputMode="tel"
+                            required
+                            aria-invalid={Boolean(checkInErrors.phone)}
+                            aria-describedby={checkInErrors.phone ? 'check-in-error-phone' : undefined}
+                          />
+                          {checkInErrors.phone && <small className="field-error" id="check-in-error-phone">{checkInErrors.phone}</small>}
+                        </label>
+
+                        <label className="check-in-field" htmlFor="check-in-address">
+                          <span>Address</span>
+                          <textarea
+                            id="check-in-address"
+                            name="address"
+                            value={checkInForm.address}
+                            onChange={(event) => updateCheckInField('address', event.target.value)}
+                            onBlur={() => validateCheckInField('address')}
+                            maxLength={500}
+                            rows={3}
+                            autoComplete="street-address"
+                            aria-invalid={Boolean(checkInErrors.address)}
+                            aria-describedby={checkInErrors.address ? 'check-in-error-address' : undefined}
+                          />
+                          {checkInErrors.address && <small className="field-error" id="check-in-error-address">{checkInErrors.address}</small>}
+                        </label>
+
+                        <label className="check-in-field" htmlFor="check-in-emergency-contact">
+                          <span>Emergency Contact</span>
+                          <input
+                            id="check-in-emergency-contact"
+                            name="emergencyContact"
+                            value={checkInForm.emergencyContact}
+                            onChange={(event) => updateCheckInField('emergencyContact', event.target.value)}
+                            onBlur={() => validateCheckInField('emergencyContact')}
+                            maxLength={150}
+                          />
+                          {checkInErrors.emergencyContact && <small className="field-error">{checkInErrors.emergencyContact}</small>}
+                        </label>
+
+                        <label className="check-in-field" htmlFor="check-in-car-reg">
+                          <span>Car Registration</span>
+                          <input
+                            id="check-in-car-reg"
+                            name="carReg"
+                            value={checkInForm.carReg}
+                            onChange={(event) => updateCheckInField('carReg', event.target.value)}
+                            onBlur={() => validateCheckInField('carReg')}
+                            maxLength={32}
+                          />
+                          {checkInErrors.carReg && <small className="field-error">{checkInErrors.carReg}</small>}
+                        </label>
+
+                        <label className="check-in-field" htmlFor="check-in-reason">
+                          <span>Reason for Visit</span>
+                          <select
+                            id="check-in-reason"
+                            name="visitReason"
+                            value={checkInForm.visitReason}
+                            onChange={(event) => updateCheckInField('visitReason', event.target.value)}
+                            onBlur={() => validateCheckInField('visitReason')}
+                          >
+                            <option value="">Select a reason</option>
+                            <option value="business">Business</option>
+                            <option value="holiday">Holiday</option>
+                            <option value="other">Others</option>
+                          </select>
+                          {checkInErrors.visitReason && <small className="field-error">{checkInErrors.visitReason}</small>}
+                        </label>
+                      </div>
+                    </section>
+
+                    <section className="check-in-section" aria-labelledby="additional-guests-heading">
+                      <div className="check-in-section-heading">
+                        <div>
+                          <h3 id="additional-guests-heading">Additional Guests</h3>
+                          <p className="field-hint">Up to 6 additional guests.</p>
+                        </div>
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          disabled={checkInForm.extraGuests.length >= 6}
+                          onClick={() => setCheckInForm((prev) => ({
+                            ...prev,
+                            extraGuests: [...prev.extraGuests, { name: '', idNumber: '' }],
+                          }))}
+                        >
+                          + Add another guest
+                        </button>
+                      </div>
+                      {checkInForm.extraGuests.map((guest, index) => (
+                        <div className="check-in-extra-guest" key={`guest-${index}`}>
+                          <label className="check-in-field" htmlFor={`extra-guest-name-${index}`}>
+                            <span>Name <span className="required-mark">*</span></span>
+                            <input
+                              ref={(element) => { checkInFieldRefs.current[`extraGuests.${index}.name`] = element }}
+                              id={`extra-guest-name-${index}`}
+                              name={`extraGuests.${index}.name`}
+                              value={guest.name}
+                              onChange={(event) => updateAdditionalGuest(index, 'name', event.target.value)}
+                              onBlur={() => {
+                                const key = `extraGuests.${index}.name`
+                                const errors = validateCheckInForm(checkInForm, {
+                                  hasBill: Boolean(photos[0]?.file),
+                                  hasSignature: Boolean(signature?.blob),
+                                })
+                                setCheckInErrors((prev) => ({ ...prev, [key]: errors[key] || '' }))
+                              }}
+                              maxLength={150}
+                              required
+                              aria-invalid={Boolean(checkInErrors[`extraGuests.${index}.name`])}
+                            />
+                            {checkInErrors[`extraGuests.${index}.name`] && <small className="field-error">{checkInErrors[`extraGuests.${index}.name`]}</small>}
+                          </label>
+                          <label className="check-in-field" htmlFor={`extra-guest-id-${index}`}>
+                            <span>NIC / Passport No <span className="optional-text">(optional)</span></span>
+                            <input
+                              ref={(element) => { checkInFieldRefs.current[`extraGuests.${index}.idNumber`] = element }}
+                              id={`extra-guest-id-${index}`}
+                              name={`extraGuests.${index}.idNumber`}
+                              value={guest.idNumber}
+                              onChange={(event) => updateAdditionalGuest(index, 'idNumber', event.target.value)}
+                              onBlur={() => {
+                                const key = `extraGuests.${index}.idNumber`
+                                const errors = validateCheckInForm(checkInForm, {
+                                  hasBill: Boolean(photos[0]?.file),
+                                  hasSignature: Boolean(signature?.blob),
+                                })
+                                setCheckInErrors((prev) => ({ ...prev, [key]: errors[key] || '' }))
+                              }}
+                              maxLength={40}
+                            />
+                            {checkInErrors[`extraGuests.${index}.idNumber`] && <small className="field-error">{checkInErrors[`extraGuests.${index}.idNumber`]}</small>}
+                          </label>
+                          <button
+                            type="button"
+                            className="secondary-button check-in-remove-guest"
+                            aria-label={`Remove additional guest ${index + 1}`}
+                            onClick={() => removeAdditionalGuest(index)}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      ))}
+                      {checkInErrors.extraGuests && <p className="field-error" role="alert">{checkInErrors.extraGuests}</p>}
+                    </section>
+
+                    <section className="check-in-section" aria-labelledby="stay-payment-heading">
+                      <h3 id="stay-payment-heading">Stay &amp; Payment</h3>
+                      <div className="check-in-grid">
+                        <label className="check-in-field" htmlFor="check-in-at">
+                          <span>Check-in Date &amp; Time <span className="required-mark">*</span></span>
+                          <input
+                            ref={(element) => { checkInFieldRefs.current.checkInAt = element }}
+                            id="check-in-at"
+                            name="checkInAt"
+                            type="datetime-local"
+                            value={checkInForm.checkInAt}
+                            onChange={(event) => updateCheckInField('checkInAt', event.target.value)}
+                            onBlur={() => validateCheckInField('checkInAt')}
+                            required
+                            aria-invalid={Boolean(checkInErrors.checkInAt)}
+                            aria-describedby={checkInErrors.checkInAt ? 'check-in-error-check-in-at' : undefined}
+                          />
+                          {checkInErrors.checkInAt && <small className="field-error" id="check-in-error-check-in-at">{checkInErrors.checkInAt}</small>}
+                        </label>
+
+                        <label className="check-in-field" htmlFor="check-out-at">
+                          <span>Check-out Date &amp; Time <span className="required-mark">*</span></span>
+                          <input
+                            ref={(element) => { checkInFieldRefs.current.checkOutAt = element }}
+                            id="check-out-at"
+                            name="checkOutAt"
+                            type="datetime-local"
+                            value={checkInForm.checkOutAt}
+                            onChange={(event) => updateCheckInField('checkOutAt', event.target.value)}
+                            onBlur={() => validateCheckInField('checkOutAt')}
+                            required
+                            aria-invalid={Boolean(checkInErrors.checkOutAt)}
+                            aria-describedby={checkInErrors.checkOutAt ? 'check-in-error-check-out-at' : undefined}
+                          />
+                          {checkInErrors.checkOutAt && <small className="field-error" id="check-in-error-check-out-at">{checkInErrors.checkOutAt}</small>}
+                        </label>
+
+                        <label className="check-in-field" htmlFor="check-in-amount">
+                          <span>Amount (LKR) <span className="required-mark">*</span></span>
+                          <input
+                            ref={(element) => { checkInFieldRefs.current.amount = element }}
+                            id="check-in-amount"
+                            name="amount"
+                            type="number"
+                            min="0"
+                            max="9999999999"
+                            step="0.01"
+                            value={checkInForm.amount}
+                            onChange={(event) => updateCheckInField('amount', event.target.value)}
+                            onBlur={() => validateCheckInField('amount')}
+                            required
+                            aria-invalid={Boolean(checkInErrors.amount)}
+                            aria-describedby={checkInErrors.amount ? 'check-in-error-amount' : undefined}
+                          />
+                          {checkInErrors.amount && <small className="field-error" id="check-in-error-amount">{checkInErrors.amount}</small>}
+                        </label>
+
+                        <label className="check-in-field" htmlFor="check-in-payment-status">
+                          <span>Payment Status <span className="required-mark">*</span></span>
+                          <select
+                            id="check-in-payment-status"
+                            name="paymentStatus"
+                            value={checkInForm.paymentStatus}
+                            onChange={(event) => updateCheckInField('paymentStatus', event.target.value)}
+                            onBlur={() => validateCheckInField('paymentStatus')}
+                            required
+                            aria-invalid={Boolean(checkInErrors.paymentStatus)}
+                            aria-describedby={checkInErrors.paymentStatus ? 'check-in-error-payment-status' : undefined}
+                          >
+                            <option value="paid">Paid</option>
+                            <option value="partial">Partial</option>
+                            <option value="pending">Pending</option>
+                          </select>
+                          {checkInErrors.paymentStatus && <small className="field-error" id="check-in-error-payment-status">{checkInErrors.paymentStatus}</small>}
+                        </label>
+
+                        <label className="check-in-field">
+                          <span>Checked in by</span>
+                          <input value={profile?.full_name || ''} readOnly aria-readonly="true" />
+                        </label>
+                      </div>
+                    </section>
+
+                    <section className="check-in-section" aria-labelledby="terms-signature-heading">
+                      <h3 id="terms-signature-heading">Terms &amp; Signature</h3>
+                      <div className="check-in-rules">
+                        <p>Please review these conditions with the guest:</p>
+                        <ul>
+                          <li>Check-in time is 2:00 PM; check-out time is 11:00 AM.</li>
+                          <li>No smoking in the room or bathroom.</li>
+                          <li>No visitors after 10:00 PM.</li>
+                          <li>No pets are allowed.</li>
+                          <li>Full payment is due on arrival.</li>
+                        </ul>
+                      </div>
+                      <label className="check-in-terms" htmlFor="check-in-terms">
+                        <input
+                          ref={(element) => { checkInFieldRefs.current.termsAccepted = element }}
+                          id="check-in-terms"
+                          name="termsAccepted"
+                          type="checkbox"
+                          checked={checkInForm.termsAccepted}
+                          onChange={(event) => {
+                            updateCheckInField('termsAccepted', event.target.checked)
+                            if (!event.target.checked) {
+                              setCheckInErrors((prev) => ({
+                                ...prev,
+                                termsAccepted: 'Guest agreement is required.',
+                              }))
+                            }
+                          }}
+                          required
+                          aria-invalid={Boolean(checkInErrors.termsAccepted)}
+                          aria-describedby={checkInErrors.termsAccepted ? 'check-in-error-terms' : undefined}
+                        />
+                        <span>Guest agrees to the terms and conditions <span className="required-mark">*</span></span>
+                      </label>
+                      {checkInErrors.termsAccepted && <small className="field-error" id="check-in-error-terms">{checkInErrors.termsAccepted}</small>}
+
+                      {signature ? (
+                        <div className="check-in-signature-preview">
+                          <img src={signature.previewUrl} alt="Saved customer signature preview" />
+                          <div>
+                            <button type="button" className="secondary-button" onClick={() => setSignatureOpen(true)}>
+                              Re-sign
+                            </button>
+                            <button type="button" className="secondary-button" onClick={removeSignature}>
+                              Remove
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          ref={(element) => { checkInFieldRefs.current.signature = element }}
+                          type="button"
+                          className="secondary-button check-in-signature-button"
+                          onClick={() => setSignatureOpen(true)}
+                        >
+                          Take Signature <span className="required-mark">*</span>
+                        </button>
+                      )}
+                      {checkInErrors.signature && <small className="field-error" role="alert">{checkInErrors.signature}</small>}
+                    </section>
+                  </>
+                )}
+              </fieldset>
 
               {formError && <p className="form-error" role="alert">{formError}</p>}
+              {retryPayload && (
+                <p className="check-in-retry-note">
+                  Your details and uploaded photos are saved for retry. Retry will not upload them again.
+                </p>
+              )}
 
               {saving && uploadProgress > 0 && (
-                <div style={{ marginTop: 8 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: 4 }}>
-                    <span>Processing & uploading...</span>
-                    <span>{uploadProgress}%</span>
-                  </div>
-                  <div style={{ height: 6, background: 'var(--color-border)', borderRadius: 3, overflow: 'hidden' }}>
-                    <div style={{ width: `${uploadProgress}%`, height: '100%', background: 'var(--color-primary, #6366f1)', transition: 'width 0.2s' }} />
-                  </div>
+                <div className="check-in-progress" aria-live="polite">
+                  <div><span>Processing &amp; uploading...</span><span>{uploadProgress}%</span></div>
+                  <progress value={uploadProgress} max="100" aria-label="Check-in upload progress" />
                 </div>
               )}
 
-              <div className="modal-actions" style={{ marginTop: 16 }}>
+              <div className={`modal-actions ${actionType === 'check_in' ? 'check-in-modal-actions' : ''}`}>
                 <button type="button" className="secondary-button" disabled={saving} onClick={closeActionModal}>
                   Cancel
                 </button>
                 <button
                   type="submit"
                   className="primary-button"
-                  disabled={!allPhotosCaptured || saving}
+                  disabled={
+                    saving ||
+                    (actionType === 'check_in'
+                      ? !checkInRequiredDetailsPresent && !retryPayload
+                      : !allPhotosCaptured)
+                  }
                 >
                   {saving
                     ? 'Saving...'
                     : actionType === 'check_in'
-                      ? 'Complete Check-In'
+                      ? retryPayload ? 'Retry Check-In' : 'Complete Check-In'
                       : actionType === 'check_out'
                         ? 'Complete Check-Out'
                         : 'Confirm Room Ready'}
                 </button>
               </div>
             </form>
+
+            {actionType === 'check_in' && (
+              <SignaturePad
+                open={signatureOpen}
+                onSave={handleSignatureSave}
+                onClose={() => setSignatureOpen(false)}
+              />
+            )}
           </section>
         </div>
       )}

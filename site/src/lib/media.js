@@ -20,7 +20,8 @@ function extensionForFile(file, kind) {
   if (mimeMap[mime]) return mimeMap[mime]
   const nameMatch = String(file?.name || '').match(/\.([a-z0-9]+)$/i)
   if (nameMatch) return nameMatch[1].toLowerCase()
-  return kind === 'video' ? 'mp4' : 'jpg'
+  if (kind === 'video') return 'mp4'
+  return kind === 'signature' ? 'png' : 'jpg'
 }
 
 /**
@@ -303,27 +304,33 @@ export async function uploadWorkMedia({
 }
 
 /**
- * Uploads a photo for Room Status (Check In, Check Out, Ready inspection)
- * to Supabase Storage: {schemaName}/{userId}/rooms/{roomId}/{status}_{timestamp}_{index}.jpg
- * and records it in the tenant's media table.
+ * Uploads room-status media and records it in the tenant's media table.
+ * Signature uploads use the same path pattern without a thumbnail.
  */
-export async function uploadRoomStatusMedia({
+async function uploadRoomStatusAsset({
   file,
-  thumbFile,
+  thumbFile = null,
   schemaName,
   userId,
   roomId,
   status,
   index = 0,
+  kind = 'photo',
+  requireMediaId = false,
   width = null,
   height = null,
   onProgress = () => {},
 }) {
-  const ext = extensionForFile(file, 'photo')
+  if (!schemaName || !userId || !roomId || !status) {
+    throw new Error('Missing required fields for room media upload.')
+  }
+
+  const ext = extensionForFile(file, kind)
   const timestamp = Date.now()
   const base = `${schemaName}/${userId}/rooms/${roomId}/${status}_${timestamp}_${index}`
   const storagePath = `${base}.${ext}`
   const thumbPath = `${base}_thumb.jpg`
+  const mimeType = file.type || (kind === 'signature' ? 'image/png' : 'image/jpeg')
 
   onProgress(20)
   const uploadedPaths = []
@@ -332,7 +339,7 @@ export async function uploadRoomStatusMedia({
     const { error: mainUploadError } = await supabase.storage
       .from(WORK_MEDIA_BUCKET)
       .upload(storagePath, file, {
-        contentType: file.type || 'image/jpeg',
+        contentType: mimeType,
         upsert: false,
       })
     if (mainUploadError) throw mainUploadError
@@ -358,8 +365,8 @@ export async function uploadRoomStatusMedia({
     try {
       const orgDb = await db()
       const row = {
-        kind: 'photo',
-        mime_type: (file.type || 'image/jpeg').split(';')[0].trim(),
+        kind,
+        mime_type: mimeType.split(';')[0].trim(),
         size_bytes: file.size,
         chunk_count: 0,
         bucket: WORK_MEDIA_BUCKET,
@@ -415,13 +422,15 @@ export async function uploadRoomStatusMedia({
             mediaId = existing2?.id ?? null
           }
         } else if (isRlsError) {
-          // RLS blocked the insert — try via the API fallback
-          // The media row will be linked to the status history via storage_path matching
-          console.warn('[uploadRoomStatusMedia] RLS blocked media insert, photo is in Storage only')
+          console.warn('[uploadRoomStatusAsset] RLS blocked media insert', { kind })
         }
       }
-    } catch {
-      /* Media row insertion is best-effort */
+    } catch (error) {
+      if (requireMediaId) throw error
+    }
+
+    if (requireMediaId && !mediaId) {
+      throw new Error('Media metadata could not be saved. Please retry the upload.')
     }
 
     onProgress(100)
@@ -432,10 +441,44 @@ export async function uploadRoomStatusMedia({
     }
   } catch (error) {
     if (uploadedPaths.length > 0) {
-      await supabase.storage.from(WORK_MEDIA_BUCKET).remove(uploadedPaths).catch(() => {})
+      try {
+        const { error: cleanupError } = await supabase.storage
+          .from(WORK_MEDIA_BUCKET)
+          .remove(uploadedPaths)
+        if (cleanupError) {
+          console.error('Room media cleanup failed', cleanupError)
+        }
+      } catch (cleanupError) {
+        console.error('Room media cleanup request failed', cleanupError)
+      }
     }
     throw new Error(friendlyUploadError(error))
   }
+}
+
+export function uploadRoomStatusMedia(options) {
+  return uploadRoomStatusAsset({ ...options, kind: 'photo' })
+}
+
+export function uploadSignature(blob, {
+  roomId,
+  schemaName,
+  userId,
+  onProgress = () => {},
+}) {
+  if (!blob || typeof blob.size !== 'number' || blob.type !== 'image/png') {
+    throw new Error('Signature must be a PNG image.')
+  }
+  return uploadRoomStatusAsset({
+    file: blob,
+    schemaName,
+    userId,
+    roomId,
+    status: 'signature',
+    kind: 'signature',
+    requireMediaId: true,
+    onProgress,
+  })
 }
 
 // ── Legacy chunked DB upload (deprecated) ─────────────────────────────────────

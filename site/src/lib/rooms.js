@@ -14,6 +14,10 @@ export function statusLabel(status) {
   return ROOM_STATUSES.find(([val]) => val === status)?.[1] || status || 'No status'
 }
 
+export function checkInRoom(payload) {
+  return apiPostAuthed('/check-in-room', payload)
+}
+
 /**
  * Updates room status by inserting into room_status_history.
  * Tries direct tenant DB insert first; if blocked by RLS (e.g. cleaner role),

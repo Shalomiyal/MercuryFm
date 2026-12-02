@@ -22,7 +22,8 @@ export default function DialogA11y() {
     let activeDialog = null
 
     function findDialog() {
-      return document.querySelector('[role="dialog"][aria-modal="true"]')
+      const dialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]')
+      return dialogs[dialogs.length - 1] || null
     }
 
     function activate(dialog) {

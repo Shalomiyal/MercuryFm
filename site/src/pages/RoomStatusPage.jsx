@@ -172,10 +172,6 @@ export default function RoomStatusPage() {
         return next
       })
 
-      const requiredCount = actionType === 'check_in' ? 2 : 1
-      if (slotIndex + 1 < requiredCount) {
-        setActiveSlot(slotIndex + 1)
-      }
     } catch (err) {
       setFormError(friendlyError(err))
     }
@@ -198,13 +194,16 @@ export default function RoomStatusPage() {
     if (saving) return
     setFormError('')
 
-    const requiredCount = actionType === 'check_in' ? 2 : 1
-    const readyPhotos = photos.filter((p) => p?.file)
-    if (readyPhotos.length < requiredCount) {
-      setFormError(`Please capture all ${requiredCount} required photo(s) before submitting.`)
+    if (!photos[0]?.file) {
+      setFormError(actionType === 'check_in'
+        ? 'Please capture the Bill photo before submitting.'
+        : 'Please capture the required photo before submitting.')
       return
     }
 
+    const photosToUpload = photos.flatMap((photo, slotIndex) =>
+      photo?.file ? [{ photo, slotIndex }] : [],
+    )
     setSaving(true)
     setUploadProgress(5)
 
@@ -214,8 +213,8 @@ export default function RoomStatusPage() {
       let firstMediaId = null
 
       // Upload each photo to storage & media table
-      for (let i = 0; i < requiredCount; i += 1) {
-        const photoItem = photos[i]
+      for (let i = 0; i < photosToUpload.length; i += 1) {
+        const { photo: photoItem, slotIndex } = photosToUpload[i]
         const result = await uploadRoomStatusMedia({
           file: photoItem.file,
           thumbFile: photoItem.thumbFile,
@@ -223,16 +222,15 @@ export default function RoomStatusPage() {
           userId,
           roomId: actionRoom.room_id,
           status: actionType,
-          index: i + 1,
+          index: slotIndex + 1,
           width: photoItem.width,
           height: photoItem.height,
           onProgress: (pct) => {
-            const overall = Math.round(((i + pct / 100) / requiredCount) * 90)
+            const overall = Math.round(((i + pct / 100) / photosToUpload.length) * 90)
             setUploadProgress(Math.min(95, Math.max(5, overall)))
           },
         })
-        // Keep the first photo's mediaId to link with the status history row
-        if (i === 0 && result?.mediaId) firstMediaId = result.mediaId
+        if (slotIndex === 0 && result?.mediaId) firstMediaId = result.mediaId
       }
 
       setUploadProgress(95)
@@ -447,15 +445,16 @@ export default function RoomStatusPage() {
     },
   ]
 
-  const requiredPhotoCount = actionType === 'check_in' ? 2 : 1
-  const capturedCount = photos.filter((p) => p?.file).length
-  const allPhotosCaptured = capturedCount >= requiredPhotoCount
+  const photoSlotCount = actionType === 'check_in' ? 2 : 1
+  const requiredPhotoCount = 1
+  const capturedCount = photos[0]?.file ? 1 : 0
+  const allPhotosCaptured = capturedCount === requiredPhotoCount
 
   return (
     <section className="content-page">
       <PageHeader
         eyebrow="Work Track Operations"
-        title="Work Tracks & Room Status"
+        title="Room Tasks & Room Status"
         subtitle="Monitor live room readiness, cleaning progress, and status audit history by track."
       />
 
@@ -478,7 +477,7 @@ export default function RoomStatusPage() {
         </label>
         <div className="toolbar-actions">
           <select aria-label="Work track filter" value={branch} onChange={(event) => setBranch(event.target.value)}>
-            <option value="all">All Work Tracks</option>
+            <option value="all">All Branches</option>
             {branches.map((item) => (
               <option key={item.branch_id} value={item.branch_id}>{item.branch_id}</option>
             ))}
@@ -511,7 +510,7 @@ export default function RoomStatusPage() {
             sortDir={sortDir}
             onSort={handleSort}
             emptyTitle="No rooms match your filters"
-            emptyDescription="Try clearing the search query or selecting All Work Tracks."
+            emptyDescription="Try clearing the search query or selecting All Branches."
           />
           <LoadMoreButton
             remaining={roomPagination.remaining}
@@ -520,7 +519,7 @@ export default function RoomStatusPage() {
         </>
       )}
 
-      {/* Action Modal for Check In (2 photos), Check Out (1 photo), Ready (1 photo) */}
+      {/* Action Modal for check-in bill and optional ID photos, checkout, or ready inspection */}
       {actionRoom && actionType && (
         <div className="modal-backdrop" role="presentation" onMouseDown={closeActionModal}>
           <section
@@ -540,7 +539,7 @@ export default function RoomStatusPage() {
                   {actionType === 'ready' && 'Mark Room Ready'}
                 </h2>
                 <p style={{ fontSize: '13px', color: 'var(--color-muted)', marginTop: 4 }}>
-                  {actionType === 'check_in' && 'Capture 2 photos (Bill and Guest ID) to complete check-in.'}
+                  {actionType === 'check_in' && 'Capture the Bill photo to complete check-in. Guest ID is optional.'}
                   {actionType === 'check_out' && 'Take 1 checkout photo of room condition as client departs.'}
                   {actionType === 'ready' && 'Verify cleaning and upload 1 photo to certify room is ready.'}
                 </p>
@@ -549,7 +548,7 @@ export default function RoomStatusPage() {
             </div>
 
             <form className="status-form" onSubmit={handleSaveAction} noValidate>
-              {/* Photo slots header & counter */}
+              {/* Required photo counter */}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                 <span className="field-label" style={{ margin: 0 }}>
                   Required Photos ({capturedCount} of {requiredPhotoCount})
@@ -561,13 +560,13 @@ export default function RoomStatusPage() {
                     color: allPhotosCaptured ? 'var(--color-success, #10b981)' : 'var(--color-warning, #f59e0b)',
                   }}
                 >
-                  {allPhotosCaptured ? '✓ All photos ready' : `Capture ${requiredPhotoCount - capturedCount} more`}
+                  {allPhotosCaptured ? '✓ Required photo ready' : `Capture ${requiredPhotoCount - capturedCount} more`}
                 </span>
               </div>
 
               {/* Slot Cards */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                {Array.from({ length: requiredPhotoCount }).map((_, slotIndex) => {
+                {Array.from({ length: photoSlotCount }).map((_, slotIndex) => {
                   const slotLabel = actionType === 'check_in'
                     ? CHECKIN_SLOT_LABELS[slotIndex]
                     : actionType === 'check_out'
@@ -594,7 +593,7 @@ export default function RoomStatusPage() {
                           </span>
                         ) : (
                           <span style={{ fontSize: '12px', color: 'var(--color-muted)' }}>
-                            Required
+                            {actionType === 'check_in' && slotIndex === 1 ? 'Optional' : 'Required'}
                           </span>
                         )}
                       </div>

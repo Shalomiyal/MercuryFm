@@ -231,7 +231,7 @@ export default function DashboardPage() {
               value={branch}
               onChange={(event) => setBranch(event.target.value)}
             >
-              <option value="all">All Work Tracks</option>
+              <option value="all">All Branches</option>
               {branches.map((item) => (
                 <option key={item.branch_id} value={item.branch_id}>
                   {item.branch_id}
@@ -413,7 +413,7 @@ export default function DashboardPage() {
                 <EmptyState
                   compact
                   title="No task data in this period"
-                  description="Assign templates on Daily Tasks to track completion per location."
+                  description="Assign templates in Task Management to track completion per location."
                 />
               ) : (
                 <div className="wt-bar-list">

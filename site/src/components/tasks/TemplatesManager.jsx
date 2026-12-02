@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { db } from '../../lib/db'
 import { useDataRefresh } from '../../contexts/DataRefreshContext'
 import { useConfirm } from '../ui/ConfirmProvider'
+import TimeField from '../ui/TimeField'
 import {
   downloadTaskWorkbook,
   parseTaskWorkbook,
@@ -536,14 +537,20 @@ export default function TemplatesManager({ embedded = false, onTemplatesChanged 
                           {schemaReady && (
                             <label>
                               <span className="field-label">Start time</span>
-                              <input type="time" value={task.start_by}
-                                onChange={(e) => updateTask(index, 'start_by', e.target.value)} />
+                              <TimeField
+                                label="Start time"
+                                value={task.start_by}
+                                onChange={(value) => updateTask(index, 'start_by', value)}
+                              />
                             </label>
                           )}
                           <label>
                             <span className="field-label">Finish time</span>
-                            <input type="time" value={task.finish_by}
-                              onChange={(e) => updateTask(index, 'finish_by', e.target.value)} />
+                            <TimeField
+                              label="Finish time"
+                              value={task.finish_by}
+                              onChange={(value) => updateTask(index, 'finish_by', value)}
+                            />
                           </label>
                         </div>
 

@@ -57,6 +57,16 @@ function IconHistory() {
   )
 }
 
+function IconTaskTracking() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="4" y="3" width="16" height="18" rx="2" />
+      <path d="M8 8h8M8 12h5M8 16h3" />
+      <path d="m15 15 1.5 1.5L20 13" />
+    </svg>
+  )
+}
+
 function IconSetup() {
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
@@ -199,9 +209,10 @@ export default function AppShell({ role }) {
       {
         title: 'OPERATIONS',
         items: [
-          { label: 'Work Tracks', path: '/admin/rooms', icon: IconTracks },
-          { label: 'Daily Tasks', path: '/admin/tasks', icon: IconTasks },
-          { label: 'Photo & Video Records', path: '/admin/feed', icon: IconFeed },
+          { label: 'Room Tasks', path: '/admin/rooms', icon: IconTracks },
+          { label: 'Task Management', path: '/admin/tasks', icon: IconTasks },
+          { label: 'Task Tracking', path: '/admin/task-tracking', icon: IconTaskTracking },
+          { label: 'Task Chat', path: '/admin/feed', icon: IconFeed },
         ],
       },
       ...(profile?.role === 'org_admin'
@@ -209,7 +220,7 @@ export default function AppShell({ role }) {
             {
               title: 'ADMINISTRATION',
               items: [
-                { label: 'Work Track Setup', path: '/admin/rooms-setup', icon: IconSetup },
+                { label: 'Room & Branch Setup', path: '/admin/rooms-setup', icon: IconSetup },
                 { label: 'Staff & Users', path: '/admin/users', icon: IconUsers },
               ],
             },
@@ -450,14 +461,14 @@ export default function AppShell({ role }) {
           const shortLabel =
             label === 'Dashboard'
               ? 'Home'
-              : label === 'Work Tracks'
-                ? 'Tracks'
-                : label === 'Daily Tasks' || label === 'My Tasks'
+              : label === 'Room Tasks'
+                ? 'Rooms'
+                : label === 'Task Management' || label === 'My Tasks'
                   ? 'Tasks'
                   : label === 'Activity History'
                     ? 'History'
-                    : label === 'Photo & Video Records'
-                      ? 'Records'
+                    : label === 'Task Chat'
+                      ? 'Chat'
                       : label.split(' ')[0]
           return (
             <NavLink

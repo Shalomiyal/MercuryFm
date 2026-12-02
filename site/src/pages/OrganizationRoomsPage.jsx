@@ -360,7 +360,7 @@ export default function OrganizationRoomsPage() {
       <div className="page-heading">
         <div>
           <p className="eyebrow">Room management</p>
-          <h2>Branches and rooms</h2>
+          <h2>Room &amp; Branch Setup</h2>
           <p className="page-subtitle">Edit the room list below, then save it to this organization.</p>
         </div>
         <div className="toolbar-actions">

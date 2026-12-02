@@ -1117,6 +1117,136 @@ dialog.dialog {
   grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
   gap: 16px;
 }
+.task-tracking-filters {
+  display: grid;
+  grid-template-columns: minmax(150px, 1.2fr) minmax(130px, 0.8fr) minmax(130px, 0.8fr) minmax(190px, 1.2fr);
+  gap: 10px;
+  width: min(100%, 760px);
+}
+.task-tracking-filters label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+.task-tracking-filters input,
+.task-tracking-filters select {
+  width: 100%;
+  min-width: 0;
+}
+.task-tracking-stats {
+  margin-bottom: 20px;
+}
+.task-tracking-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  align-items: start;
+  gap: 16px;
+}
+.task-tracking-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+}
+.task-tracking-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.task-tracking-title {
+  min-width: 0;
+}
+.task-tracking-title h3 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.task-tracking-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.task-tracking-detail-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 9px 10px;
+  border-radius: 9px;
+  background: var(--color-surface-subtle);
+}
+.task-tracking-detail-grid span,
+.task-tracking-fields dt {
+  color: var(--color-text-muted);
+  font-size: 11px;
+}
+.task-tracking-detail-grid strong {
+  overflow-wrap: anywhere;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.task-tracking-times {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.task-tracking-times p,
+.task-tracking-no-media {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+.task-tracking-fields {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+.task-tracking-fields > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--color-border);
+}
+.task-tracking-fields dt,
+.task-tracking-fields dd {
+  margin: 0;
+}
+.task-tracking-fields dd {
+  text-align: right;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.task-tracking-media {
+  display: grid;
+  gap: 10px;
+}
+.task-tracking-media .cleaner-media-card {
+  min-width: 0;
+}
+.task-tracking-no-media {
+  padding: 12px;
+  border: 1px dashed var(--color-border);
+  border-radius: 9px;
+  text-align: center;
+}
+@media (max-width: 900px) {
+  .task-tracking-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+}
 .cleaner-task-card {
   display: flex;
   flex-direction: column;
@@ -1271,6 +1401,18 @@ dialog.dialog {
 .field-grid.two  { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .field-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .field-grid label { display: flex; flex-direction: column; min-width: 0; }
+.time-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 4px;
+}
+.time-field select {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 18px 8px 6px;
+  background-position: right 5px center;
+  font-size: 12px;
+}
 .panel-heading {
   display: flex;
   align-items: flex-start;
@@ -3734,6 +3876,15 @@ textarea {
 }
 
 @media (max-width: 640px) {
+  .task-tracking-filters {
+    grid-template-columns: minmax(0, 1fr);
+    width: 100%;
+  }
+
+  .task-tracking-card {
+    padding: 14px;
+  }
+
   .cleaner-task-grid {
     grid-template-columns: 1fr;
   }

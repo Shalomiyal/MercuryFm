@@ -8,6 +8,7 @@ import DataTable from '../components/ui/DataTable'
 import PageHeader from '../components/ui/PageHeader'
 import StatusBadge from '../components/ui/StatusBadge'
 import TaskDetailsDrawer from '../components/ui/TaskDetailsDrawer'
+import TimeField from '../components/ui/TimeField'
 import TemplatesManager from '../components/tasks/TemplatesManager'
 
 function today() {
@@ -452,7 +453,7 @@ export default function DailyTasksPage() {
     <section className="content-page">
       <PageHeader
         eyebrow="Operations"
-        title="Daily Tasks & Templates"
+        title="Task Management & Templates"
         subtitle="Assign reusable templates to staff by date, then inspect or fine-tune each day's tasks."
       />
 
@@ -774,12 +775,20 @@ export default function DailyTasksPage() {
                 {schemaReady && (
                   <label>
                     <span className="field-label">Start time</span>
-                    <input type="time" value={taskDraft.start_by} onChange={(event) => setTaskDraft((current) => ({ ...current, start_by: event.target.value }))} />
+                    <TimeField
+                      label="Start time"
+                      value={taskDraft.start_by}
+                      onChange={(value) => setTaskDraft((current) => ({ ...current, start_by: value }))}
+                    />
                   </label>
                 )}
                 <label>
                   <span className="field-label">Finish time</span>
-                  <input type="time" value={taskDraft.finish_by} onChange={(event) => setTaskDraft((current) => ({ ...current, finish_by: event.target.value }))} />
+                  <TimeField
+                    label="Finish time"
+                    value={taskDraft.finish_by}
+                    onChange={(value) => setTaskDraft((current) => ({ ...current, finish_by: value }))}
+                  />
                 </label>
               </div>
 

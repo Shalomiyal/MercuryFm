@@ -200,5 +200,8 @@ still removes storage objects when media metadata cannot be saved.
 | --- | --- | --- |
 | Admin-only `/admin/bookings` route, Operations navigation item, and document title | ADDED | `src/App.jsx`, `src/components/AppShell.jsx`, `src/components/DocumentTitle.jsx` |
 | Responsive bookings list with guest/stay/payment/terms details, additional guests, search/date/status filters, and protected media previews | ADDED | `src/pages/BookingsPage.jsx`, `src/styles.css` |
+| Excel export uses all bookings by default and exports the full current filtered result set, including guest, stay, payment, checkout, and media availability fields | ADDED | `src/pages/BookingsPage.jsx`, `src/lib/excel.js`, `tests/bookingsExport.test.js` |
+| Task Tracking Excel export follows the selected staff, date range, and search filters and exports every matching task | ADDED | `src/pages/TaskTrackingPage.jsx`, `src/lib/excel.js` |
+| Task Tracking search now matches task names only, and summary counts follow the search results | FIXED | `src/pages/TaskTrackingPage.jsx`, `src/lib/taskTracking.js`, `tests/taskTrackingSearch.test.js` |
 | Actual checkout time, actor, and checkout photo linked to the active check-in by the room status-history trigger | ADDED | `supabase/migrations/20261202180000_check_out_booking_details.sql`, `docs/platform.sql`, `supabase/templates/reset/updated-provision-organization.sql` |
 | Existing checkout history backfill and migration instructions | ADDED | `supabase/migrations/20261202180000_check_out_booking_details.sql`, `docs/MIGRATIONS.md` |

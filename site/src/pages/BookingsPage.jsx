@@ -8,6 +8,7 @@ import EmptyState from '../components/ui/EmptyState'
 import LoadMoreButton from '../components/ui/LoadMoreButton'
 import PageHeader from '../components/ui/PageHeader'
 import StatusBadge from '../components/ui/StatusBadge'
+import { downloadBookingsWorkbook } from '../lib/excel'
 import { formatDateTime, friendlyError } from '../lib/format'
 
 const PAGE_SIZE = 200
@@ -218,6 +219,8 @@ export default function BookingsPage() {
   const [mediaById, setMediaById] = useState(new Map())
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [exporting, setExporting] = useState(false)
+  const [exportFeedback, setExportFeedback] = useState('')
 
   const loadBookings = useCallback(async () => {
     setLoading(true)
@@ -323,6 +326,10 @@ export default function BookingsPage() {
     loadBookings()
   }, [loadBookings, revision])
 
+  useEffect(() => {
+    setExportFeedback('')
+  }, [fromDate, search, statusFilter, toDate])
+
   const filteredBookings = useMemo(() => {
     const term = search.trim().toLowerCase()
     return bookings.filter((booking) => {
@@ -353,6 +360,22 @@ export default function BookingsPage() {
   const checkedOutCount = bookings.filter((booking) => booking.checked_out_at).length
   const inHouseCount = bookings.length - checkedOutCount
   const invalidDateRange = Boolean(fromDate && toDate && fromDate > toDate)
+  const hasActiveFilters = Boolean(search.trim() || fromDate || toDate || statusFilter !== 'all')
+
+  async function exportBookings() {
+    setExporting(true)
+    setExportFeedback('')
+    try {
+      await downloadBookingsWorkbook(filteredBookings, namesById)
+      setExportFeedback(
+        `Exported ${filteredBookings.length} ${filteredBookings.length === 1 ? 'booking' : 'bookings'}${hasActiveFilters ? ' matching the current filters' : ''}.`,
+      )
+    } catch (exportError) {
+      setExportFeedback(friendlyError(exportError))
+    } finally {
+      setExporting(false)
+    }
+  }
 
   return (
     <section className="content-page bookings-page">
@@ -408,6 +431,32 @@ export default function BookingsPage() {
           </select>
         </label>
       </div>
+
+      <div className="bookings-export-row">
+        <p>
+          {hasActiveFilters
+            ? `Exporting ${filteredBookings.length} matching bookings`
+            : `Exporting all ${bookings.length} bookings`}
+        </p>
+        <button
+          type="button"
+          className="primary-button"
+          onClick={exportBookings}
+          disabled={
+            loading || Boolean(error) || invalidDateRange || exporting || !filteredBookings.length
+          }
+        >
+          {exporting ? 'Preparing Excel...' : 'Export to Excel'}
+        </button>
+      </div>
+      {exportFeedback ? (
+        <p
+          className={`bookings-export-feedback ${exportFeedback.startsWith('Exported ') ? 'is-success' : 'is-error'}`}
+          role={exportFeedback.startsWith('Exported ') ? 'status' : 'alert'}
+        >
+          {exportFeedback}
+        </p>
+      ) : null}
 
       {invalidDateRange ? (
         <p className="page-subtitle" role="alert">

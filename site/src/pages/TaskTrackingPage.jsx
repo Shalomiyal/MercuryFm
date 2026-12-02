@@ -7,7 +7,9 @@ import LoadMoreButton from '../components/ui/LoadMoreButton'
 import PageHeader from '../components/ui/PageHeader'
 import StatCard from '../components/ui/StatCard'
 import StatusBadge from '../components/ui/StatusBadge'
+import { downloadTaskTrackingWorkbook } from '../lib/excel'
 import { formatDateTime, friendlyError } from '../lib/format'
+import { filterTasksBySearch } from '../lib/taskTracking'
 
 const TASKS_PAGE_SIZE = 250
 
@@ -110,6 +112,8 @@ export default function TaskTrackingPage() {
   const [tasks, setTasks] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [exporting, setExporting] = useState(false)
+  const [exportFeedback, setExportFeedback] = useState('')
 
   const loadTasks = useCallback(async () => {
     if (fromDate && toDate && fromDate > toDate) {
@@ -190,27 +194,16 @@ export default function TaskTrackingPage() {
     loadTasks()
   }, [loadTasks, revision])
 
-  const filteredTasks = useMemo(() => {
-    const term = search.trim().toLowerCase()
-    if (!term) return tasks
-    return tasks.filter((task) =>
-      [
-        task.task_name,
-        task.staffName,
-        task.branch,
-        task.room,
-        ...task.fields.map((field) => `${field.field_name} ${field.field_value}`),
-      ]
-        .join(' ')
-        .toLowerCase()
-        .includes(term),
-    )
-  }, [tasks, search])
+  useEffect(() => {
+    setExportFeedback('')
+  }, [fromDate, search, selectedStaffId, toDate])
+
+  const filteredTasks = useMemo(() => filterTasksBySearch(tasks, search), [tasks, search])
 
   const taskPagination = usePagination(filteredTasks.length, 12, 12)
-  const completedCount = tasks.filter((task) => task.run?.state === 'completed').length
-  const inProgressCount = tasks.filter((task) => task.run && task.run.state !== 'completed').length
-  const notStartedCount = tasks.length - completedCount - inProgressCount
+  const completedCount = filteredTasks.filter((task) => task.run?.state === 'completed').length
+  const inProgressCount = filteredTasks.filter((task) => task.run && task.run.state !== 'completed').length
+  const notStartedCount = filteredTasks.length - completedCount - inProgressCount
   const dateRangeDescription = fromDate && toDate
     ? `from ${fromDate} to ${toDate}`
     : fromDate
@@ -218,6 +211,21 @@ export default function TaskTrackingPage() {
       : toDate
         ? `through ${toDate}`
         : 'across all dates'
+
+  async function exportTasks() {
+    setExporting(true)
+    setExportFeedback('')
+    try {
+      await downloadTaskTrackingWorkbook(filteredTasks)
+      setExportFeedback(
+        `Exported ${filteredTasks.length} ${filteredTasks.length === 1 ? 'task' : 'tasks'} matching the selected filters.`,
+      )
+    } catch (exportError) {
+      setExportFeedback(friendlyError(exportError))
+    } finally {
+      setExporting(false)
+    }
+  }
 
   return (
     <section className="content-page task-tracking-page">
@@ -263,7 +271,7 @@ export default function TaskTrackingPage() {
               <input
                 type="search"
                 aria-label="Search tasks"
-                placeholder="Task, staff, room..."
+                placeholder="Search task name..."
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
               />
@@ -272,8 +280,32 @@ export default function TaskTrackingPage() {
         }
       />
 
+      <div className="task-tracking-export-row">
+        <p>
+          {filteredTasks.length
+            ? `${filteredTasks.length} ${filteredTasks.length === 1 ? 'task matches' : 'tasks match'} the current filters`
+            : 'No tasks match the selected filters'}
+        </p>
+        <button
+          type="button"
+          className="primary-button"
+          onClick={exportTasks}
+          disabled={loading || Boolean(error) || exporting || !filteredTasks.length}
+        >
+          {exporting ? 'Preparing Excel...' : 'Export to Excel'}
+        </button>
+      </div>
+      {exportFeedback ? (
+        <p
+          className={`task-tracking-export-feedback ${exportFeedback.startsWith('Exported ') ? 'is-success' : 'is-error'}`}
+          role={exportFeedback.startsWith('Exported ') ? 'status' : 'alert'}
+        >
+          {exportFeedback}
+        </p>
+      ) : null}
+
       <div className="wt-kpi-grid task-tracking-stats">
-        <StatCard label="Assigned tasks" value={tasks.length} sublabel="Matching selected filters" tone="primary" />
+        <StatCard label="Assigned tasks" value={filteredTasks.length} sublabel="Matching selected filters" tone="primary" />
         <StatCard label="Completed" value={completedCount} sublabel="Tasks finished" tone="success" />
         <StatCard label="In progress" value={inProgressCount} sublabel="Tasks started" tone="info" />
         <StatCard label="Not started" value={notStartedCount} sublabel="Awaiting start" tone="warning" />

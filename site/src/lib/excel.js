@@ -217,3 +217,193 @@ export async function downloadRoomsWorkbook() {
   sheet.columns = [{ width: 20 }, { width: 16 }]
   return downloadWorkbook(workbook, 'mercuryfm-rooms-template.xlsx')
 }
+
+function excelDate(value) {
+  if (!value) return ''
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? '' : date
+}
+
+export async function downloadBookingsWorkbook(bookings, namesById = new Map()) {
+  if (!bookings?.length) throw new Error('There are no bookings to export.')
+
+  const ExcelJS = await getExcelJS()
+  const workbook = new ExcelJS.Workbook()
+  const sheet = workbook.addWorksheet('Bookings')
+  sheet.columns = [
+    { header: 'Registration No.', key: 'registrationNo', width: 22 },
+    { header: 'Status', key: 'status', width: 16 },
+    { header: 'Room', key: 'room', width: 14 },
+    { header: 'Branch', key: 'branch', width: 18 },
+    { header: 'Guest Name', key: 'guestName', width: 24 },
+    { header: 'NIC / Passport', key: 'idNumber', width: 20 },
+    { header: 'Telephone', key: 'phone', width: 18 },
+    { header: 'Address', key: 'address', width: 32 },
+    { header: 'Emergency Contact', key: 'emergencyContact', width: 20 },
+    { header: 'Vehicle Registration', key: 'carReg', width: 20 },
+    { header: 'Reason for Visit', key: 'visitReason', width: 18 },
+    { header: 'Additional Guests', key: 'additionalGuests', width: 36 },
+    { header: 'Planned Check-in', key: 'plannedCheckIn', width: 22 },
+    { header: 'Planned Checkout', key: 'plannedCheckout', width: 22 },
+    { header: 'Actual Checkout', key: 'actualCheckout', width: 22 },
+    { header: 'Amount', key: 'amount', width: 16 },
+    { header: 'Currency', key: 'currency', width: 12 },
+    { header: 'Payment Status', key: 'paymentStatus', width: 16 },
+    { header: 'Terms Accepted', key: 'termsAccepted', width: 16 },
+    { header: 'Terms Version', key: 'termsVersion', width: 18 },
+    { header: 'Checked In By', key: 'checkedInBy', width: 22 },
+    { header: 'Checked Out By', key: 'checkedOutBy', width: 22 },
+    { header: 'Bill Photo', key: 'billPhoto', width: 14 },
+    { header: 'ID Photo', key: 'idPhoto', width: 14 },
+    { header: 'Signature', key: 'signature', width: 14 },
+    { header: 'Checkout Photo', key: 'checkoutPhoto', width: 16 },
+  ]
+
+  for (const booking of bookings) {
+    const guests = (booking.guests || [])
+      .map((guest) => `${guest.name}${guest.id_number ? ` (${guest.id_number})` : ''}`)
+      .join('; ')
+
+    sheet.addRow({
+      registrationNo: booking.registration_no || '',
+      status: booking.checked_out_at ? 'Checked out' : 'In house',
+      room: booking.room?.room_id || booking.room_id || '',
+      branch: booking.room?.branch_id || '',
+      guestName: booking.guest_name || '',
+      idNumber: booking.id_number || '',
+      phone: booking.phone || '',
+      address: booking.address || '',
+      emergencyContact: booking.emergency_contact || '',
+      carReg: booking.car_reg || '',
+      visitReason: booking.visit_reason || '',
+      additionalGuests: guests,
+      plannedCheckIn: excelDate(booking.check_in_at),
+      plannedCheckout: excelDate(booking.check_out_at),
+      actualCheckout: excelDate(booking.checked_out_at),
+      amount: Number(booking.amount) || 0,
+      currency: booking.currency || 'LKR',
+      paymentStatus: booking.payment_status || '',
+      termsAccepted: booking.terms_accepted ? 'Yes' : 'No',
+      termsVersion: booking.terms_version || '',
+      checkedInBy: namesById.get(String(booking.created_by)) || '',
+      checkedOutBy: namesById.get(String(booking.checked_out_by)) || '',
+      billPhoto: booking.bill_media_id ? 'Available' : 'Not available',
+      idPhoto: booking.id_media_id ? 'Available' : 'Not available',
+      signature: booking.signature_media_id ? 'Available' : 'Not available',
+      checkoutPhoto: booking.check_out_media_id ? 'Available' : 'Not available',
+    })
+  }
+
+  const header = sheet.getRow(1)
+  header.font = { bold: true, color: { argb: 'FFFFFFFF' } }
+  header.fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: 'FF9B1C2E' },
+  }
+  header.alignment = { vertical: 'middle', wrapText: true }
+  header.height = 30
+  sheet.views = [{ state: 'frozen', ySplit: 1 }]
+  sheet.autoFilter = {
+    from: { row: 1, column: 1 },
+    to: { row: 1, column: sheet.columns.length },
+  }
+
+  for (const row of sheet.getRows(2, bookings.length) || []) {
+    for (const column of ['plannedCheckIn', 'plannedCheckout', 'actualCheckout']) {
+      row.getCell(column).numFmt = 'dd mmm yyyy hh:mm'
+    }
+    row.getCell('amount').numFmt = '"LKR" #,##0.00'
+    row.alignment = { vertical: 'top', wrapText: true }
+  }
+
+  const date = new Date().toISOString().slice(0, 10)
+  return downloadWorkbook(workbook, `mercuryfm-bookings-${date}.xlsx`)
+}
+
+export async function downloadTaskTrackingWorkbook(tasks) {
+  if (!tasks?.length) throw new Error('There are no matching tasks to export.')
+
+  const ExcelJS = await getExcelJS()
+  const workbook = new ExcelJS.Workbook()
+  const sheet = workbook.addWorksheet('Task Tracking')
+  const customFields = [
+    ...new Set(tasks.flatMap((task) => (task.fields || []).map((field) => field.field_name))),
+  ]
+  const columns = [
+    { header: 'Task ID', key: 'taskId', width: 14 },
+    { header: 'Assignment ID', key: 'assignmentId', width: 16 },
+    { header: 'Task', key: 'taskName', width: 28 },
+    { header: 'Status', key: 'status', width: 16 },
+    { header: 'Staff', key: 'staffName', width: 24 },
+    { header: 'Work Date', key: 'workDate', width: 16 },
+    { header: 'Branch', key: 'branch', width: 20 },
+    { header: 'Room', key: 'room', width: 16 },
+    { header: 'Scheduled Start', key: 'scheduledStart', width: 18 },
+    { header: 'Scheduled Finish', key: 'scheduledFinish', width: 18 },
+    { header: 'Started At', key: 'startedAt', width: 22 },
+    { header: 'Finished At', key: 'finishedAt', width: 22 },
+    { header: 'Start Photo', key: 'startPhoto', width: 16 },
+    { header: 'Finish Video', key: 'finishVideo', width: 16 },
+    ...customFields.map((fieldName, index) => ({
+      header: fieldName,
+      key: `customField${index}`,
+      width: 24,
+    })),
+  ]
+  sheet.columns = columns
+
+  for (const task of tasks) {
+    const status = !task.run
+      ? 'Not started'
+      : task.run.state === 'completed'
+        ? 'Completed'
+        : 'In progress'
+    const row = {
+      taskId: task.id,
+      assignmentId: task.assignmentId,
+      taskName: task.task_name || '',
+      status,
+      staffName: task.staffName || '',
+      workDate: task.workDate || '',
+      branch: task.branch || '',
+      room: task.room || '',
+      scheduledStart: task.start_by || '',
+      scheduledFinish: task.finish_by || '',
+      startedAt: excelDate(task.run?.started_at),
+      finishedAt: excelDate(task.run?.finished_at),
+      startPhoto: task.run?.start_photo_id ? 'Available' : 'Not available',
+      finishVideo: task.run?.finish_video_id ? 'Available' : 'Not available',
+    }
+
+    const fieldValues = new Map((task.fields || []).map((field) => [field.field_name, field.field_value || '']))
+    customFields.forEach((fieldName, index) => {
+      row[`customField${index}`] = fieldValues.get(fieldName) || ''
+    })
+    sheet.addRow(row)
+  }
+
+  const header = sheet.getRow(1)
+  header.font = { bold: true, color: { argb: 'FFFFFFFF' } }
+  header.fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: 'FF9B1C2E' },
+  }
+  header.alignment = { vertical: 'middle', wrapText: true }
+  header.height = 30
+  sheet.views = [{ state: 'frozen', ySplit: 1 }]
+  sheet.autoFilter = {
+    from: { row: 1, column: 1 },
+    to: { row: 1, column: columns.length },
+  }
+
+  for (const row of sheet.getRows(2, tasks.length) || []) {
+    row.getCell('startedAt').numFmt = 'dd mmm yyyy hh:mm'
+    row.getCell('finishedAt').numFmt = 'dd mmm yyyy hh:mm'
+    row.alignment = { vertical: 'top', wrapText: true }
+  }
+
+  const date = new Date().toISOString().slice(0, 10)
+  return downloadWorkbook(workbook, `mercuryfm-task-tracking-${date}.xlsx`)
+}

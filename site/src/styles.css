@@ -1204,6 +1204,36 @@ dialog.dialog {
 .task-tracking-stats {
   margin-bottom: 20px;
 }
+.task-tracking-export-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin: 14px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+.task-tracking-export-row p {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+.task-tracking-export-row .primary-button {
+  flex: 0 0 auto;
+  min-height: 40px;
+}
+.task-tracking-export-feedback {
+  margin: -8px 0 14px;
+  font-size: 13px;
+}
+.task-tracking-export-feedback.is-success {
+  color: var(--color-success);
+}
+.task-tracking-export-feedback.is-error {
+  color: var(--color-error);
+}
 .task-tracking-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
@@ -4265,6 +4295,11 @@ textarea {
     padding: 14px;
   }
 
+  .task-tracking-export-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
   .cleaner-task-grid {
     grid-template-columns: 1fr;
   }
@@ -4347,6 +4382,41 @@ textarea {
 
 .bookings-toolbar .search-field input {
   min-height: 40px;
+}
+
+.bookings-export-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.bookings-export-row p {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+
+.bookings-export-row .primary-button {
+  flex: 0 0 auto;
+  min-height: 40px;
+}
+
+.bookings-export-feedback {
+  margin: -8px 0 0;
+  font-size: 13px;
+}
+
+.bookings-export-feedback.is-success {
+  color: var(--color-success);
+}
+
+.bookings-export-feedback.is-error {
+  color: var(--color-error);
 }
 
 .booking-list {
@@ -4519,6 +4589,11 @@ textarea {
   .bookings-toolbar .search-field {
     grid-column: 1 / -1;
     max-width: none;
+  }
+
+  .bookings-export-row {
+    align-items: stretch;
+    flex-direction: column;
   }
 
   .booking-detail-grid {

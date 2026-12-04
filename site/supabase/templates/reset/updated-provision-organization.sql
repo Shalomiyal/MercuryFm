@@ -134,9 +134,18 @@ begin
     -- ── load_template_tasks — copies tasks + field values + branch/room ───
     create function %1$I.load_template_tasks(p_assignment bigint) returns void
     language plpgsql security definer set search_path = %1$I, public as $b$
-    declare v_template bigint;
+    declare
+      v_template bigint;
+      v_page_access boolean;
     begin
       if not public.is_org_staff(%1$L) then return; end if;
+      if to_regprocedure('public.has_page_access(text)') is not null then
+        execute 'select public.has_page_access($1)'
+          into v_page_access using 'task-management';
+        if not coalesce(v_page_access, false) then
+          raise exception 'Permission denied.' using errcode = '42501';
+        end if;
+      end if;
 
       select a.template_id into v_template
         from %1$I.daily_assignments a where a.id = p_assignment;
@@ -458,6 +467,9 @@ begin
 
   perform public.ensure_tenant_members(s, oid);
   perform public.apply_work_media_to_schema(s);
+  if to_regprocedure('public.apply_page_access_policies_to_schema(text)') is not null then
+    perform public.apply_page_access_policies_to_schema(s);
+  end if;
   perform public.refresh_exposed_schemas();
   return oid;
 end $fn$;

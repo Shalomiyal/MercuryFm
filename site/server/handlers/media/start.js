@@ -8,9 +8,13 @@ import {
   poolForDb,
   pgIdent,
 } from './_tenant.js'
+import { requirePageAccess } from '../../lib/pageAccess.js'
 
 export default async function handler(request, response) {
   if (request.method !== 'POST') return json(response, 405, { error: 'Method not allowed' })
+  const pageCaller = await requirePageAccess(request, response, 'cleaner-tasks')
+  if (!pageCaller) return
+
   let caller
   try {
     caller = await verifyTenantCaller(request)

@@ -1,6 +1,7 @@
 import { getAdminClient } from '../lib/serverSupabase.js'
 import { verifyTenantCaller, json, poolForDb, pgIdent } from './media/_tenant.js'
 import { writeAuditLog } from '../lib/audit.js'
+import { requirePageAccess } from '../lib/pageAccess.js'
 
 const ALLOWED_ADMIN_STATUSES = ['ready', 'check_in', 'check_out']
 const ALLOWED_CLEANER_STATUSES = ['clean_start', 'clean_finished']
@@ -18,6 +19,13 @@ export default async function handler(request, response) {
   }
 
   const { userId, profile, organization } = caller
+  const pageCaller = await requirePageAccess(
+    request,
+    response,
+    profile.role === 'cleaner' ? 'cleaner-tasks' : 'room-tasks',
+  )
+  if (!pageCaller) return
+
   const { roomId, status, statusTime, mediaId } = request.body || {}
 
   if (!roomId || !status) {

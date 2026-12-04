@@ -17,6 +17,7 @@ const DashboardPage = lazy(() => import('./pages/DashboardPage'))
 const PlatformPage = lazy(() => import('./pages/PlatformPage'))
 const PlatformUsersPage = lazy(() => import('./pages/PlatformUsersPage'))
 const UsersPage = lazy(() => import('./pages/UsersPage'))
+const AccessManagementPage = lazy(() => import('./pages/AccessManagementPage'))
 const PlatformLoginPage = lazy(() => import('./pages/PlatformLoginPage'))
 const ChangePasswordPage = lazy(() => import('./pages/ChangePasswordPage'))
 const ResetPasswordPage = lazy(() => import('./pages/ResetPasswordPage'))
@@ -49,7 +50,7 @@ export default function App() {
               <Route path="/platform/users" element={<PlatformUsersPage />} />
             </Route>
           </Route>
-          <Route element={<ProtectedRoute roles={['org_admin', 'admin']} />}>
+          <Route element={<ProtectedRoute roles={['org_admin', 'admin', 'cleaner']} />}>
             <Route element={<AppShell role="admin" />}>
               <Route path="/admin" element={<DashboardPage />} />
               <Route path="/admin/rooms" element={<RoomStatusPage />} />
@@ -58,13 +59,16 @@ export default function App() {
               <Route path="/admin/task-tracking" element={<TaskTrackingPage />} />
               <Route path="/admin/feed" element={<WorkFeedPage />} />
               <Route path="/admin/templates" element={<Navigate to="/admin/tasks?view=templates" replace />} />
-              <Route element={<ProtectedRoute role="org_admin" />}>
+              <Route element={<ProtectedRoute roles={['org_admin', 'admin', 'cleaner']} />}>
                 <Route path="/admin/users" element={<UsersPage />} />
                 <Route path="/admin/rooms-setup" element={<OrganizationRoomsPage />} />
               </Route>
+              <Route element={<ProtectedRoute role="org_admin" />}>
+                <Route path="/admin/access-management" element={<AccessManagementPage />} />
+              </Route>
             </Route>
           </Route>
-          <Route element={<ProtectedRoute role="cleaner" />}>
+          <Route element={<ProtectedRoute roles={['org_admin', 'admin', 'cleaner']} />}>
             <Route element={<AppShell role="cleaner" />}>
               <Route path="/cleaner/tasks" element={<CleanerTasksPage />} />
               <Route path="/cleaner/history" element={<CleanerHistoryPage />} />

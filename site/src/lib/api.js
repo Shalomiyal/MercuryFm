@@ -42,3 +42,11 @@ export function apiPost(path, body) {
 export function apiPostAuthed(path, body) {
   return apiRequest(path, { method: 'POST', body, authenticated: true })
 }
+
+export function apiGetAuthed(path) {
+  return apiRequest(path, { method: 'GET', authenticated: true })
+}
+
+export function apiPutAuthed(path, body) {
+  return apiRequest(path, { method: 'PUT', body, authenticated: true })
+}

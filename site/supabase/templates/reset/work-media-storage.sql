@@ -66,6 +66,79 @@ create policy work_media_delete_staff on storage.objects
     and public.is_org_staff((storage.foldername(name))[1])
   );
 
+do $policy$
+begin
+  if to_regprocedure('public.has_any_page_access(text[])') is not null
+     and not exists (
+    select 1 from pg_policies
+     where schemaname = 'storage'
+       and tablename = 'objects'
+       and policyname = 'work_media_page_access'
+  ) then
+    create policy work_media_page_access on storage.objects
+      as restrictive for all to authenticated
+      using (
+        bucket_id <> 'work-media'
+        or (
+          (storage.foldername(name))[1] = public.my_schema()
+          and case
+            when (storage.foldername(name))[3] = 'rooms' then
+              public.has_any_page_access(array['room-tasks','bookings']::text[])
+            else
+              public.has_any_page_access(array[
+                'cleaner-tasks','cleaner-history','task-feed',
+                'task-tracking','bookings','room-tasks'
+              ]::text[])
+          end
+        )
+      )
+      with check (
+        bucket_id <> 'work-media'
+        or (
+          (storage.foldername(name))[1] = public.my_schema()
+          and case
+            when (storage.foldername(name))[3] = 'rooms' then
+              public.has_any_page_access(array['room-tasks','bookings']::text[])
+            else
+              public.has_any_page_access(array[
+                'cleaner-tasks','cleaner-history','task-feed',
+                'task-tracking','bookings','room-tasks'
+              ]::text[])
+          end
+        )
+      );
+  end if;
+end
+$policy$;
+
+do $policy$
+begin
+  if to_regprocedure('public.has_any_page_access(text[])') is not null
+     and not exists (
+       select 1 from pg_policies
+        where schemaname = 'storage'
+          and tablename = 'objects'
+          and policyname = 'work_media_page_access_read'
+     ) then
+    create policy work_media_page_access_read on storage.objects
+      for select to authenticated
+      using (
+        bucket_id = 'work-media'
+        and (storage.foldername(name))[1] = public.my_schema()
+        and case
+          when (storage.foldername(name))[3] = 'rooms' then
+            public.has_any_page_access(array['room-tasks','bookings']::text[])
+          else
+            public.has_any_page_access(array[
+              'cleaner-tasks','cleaner-history','task-feed',
+              'task-tracking','bookings','room-tasks'
+            ]::text[])
+        end
+      );
+  end if;
+end
+$policy$;
+
 -- ----------------------------------------------------------------------------
 -- 3. Fix public.audit_log RLS policy (audit_log.org_id is uuid, in_org takes text schema)
 -- ----------------------------------------------------------------------------

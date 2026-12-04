@@ -57,6 +57,11 @@ Verify the baseline with `npm run check:supabase`. `MISSING_RPCS` should print
 | 13 | `20261204170000_assign_room_clean_task.sql` | Adds the organization-scoped room-clean assignment RPC. |
 | 14 | `20261204180000_require_checkout_for_room_clean_task.sql` | Requires checkout before assignment and safely refreshes pending room-clean tasks. |
 | 15 | `20261204190000_refresh_provision_organization.sql` | Refreshes the stored organization-provisioning function so future organizations receive the current tenant schema and grants automatically. |
+| 16 | `20261204200000_page_level_permissions.sql` | Seeds the confirmed route catalog; adds role defaults, per-user grant/revoke overrides, audit attribution, permission database functions, and restrictive page-aware RLS for existing and future tenant schemas. |
+| 17 | `20261204201000_cleaner_pages_role_scope.sql` | Restricts Cleaner Tasks and Cleaner History to cleaner accounts and removes org-admin defaults. |
+| 18 | `20261204202000_access_management_org_admin_only.sql` | Restricts Access Management to org_admin and removes defaults for other roles. |
+| 19 | `20261204203000_assign_role_eligible_pages.sql` | Allows org admins to assign any page eligible for the selected admin/cleaner role without requiring the org admin to open that page. |
+| 20 | `20261204204000_all_organization_pages_assignable.sql` | Makes every organization page except Access Management optional for admins and cleaners, preserves role defaults, and enables organization-scoped page reads. |
 
 Apply them with the Supabase CLI:
 
@@ -100,6 +105,27 @@ organization creation uses the refreshed function; no per-organization SQL
 setup is needed. The provisioning-function migration creates the schema for
 future organizations, while the earlier tenant migrations update organizations
 that already exist.
+
+Apply `20261204200000_page_level_permissions.sql` before deploying the matching
+application code. It creates the page catalog and permission tables, adds
+explicit per-user grant/revoke overrides, updates the existing append-only
+`public.audit_log`, and installs restrictive permission policies on each
+existing tenant schema and page-gates cross-user profile reads while retaining
+self-profile reads for account flows. It also wraps the stored provisioning
+function so new organizations receive tenant policies automatically. It does
+not drop tables, rewrite user roles, or remove existing tenant data.
+
+The page permission APIs and protected page routes fail closed if the migration
+has not been applied; do not deploy the application changes ahead of the
+migration. Re-run the migration only if the database transaction rolled back
+or the migration was not recorded as applied.
+
+Apply `20261204204000_all_organization_pages_assignable.sql` after the preceding
+page-permission migrations. It keeps existing role defaults unchanged, makes
+all organization pages except Access Management grantable to admins and
+cleaners, and adds organization-scoped page-aware reads for tenant tables.
+Access Management remains org-admin-only; existing role-specific write
+policies remain unchanged.
 
 ## Verification
 

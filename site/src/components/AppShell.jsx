@@ -140,7 +140,7 @@ function IconSignOut() {
 const SIDEBAR_STORAGE_KEY = 'worktrack:sidebar-collapsed'
 
 export default function AppShell({ role }) {
-  const { profile, signOut } = useAuth()
+  const { profile, signOut, pageKeys } = useAuth()
   const { theme, setThemeMode } = useTheme()
   const navigate = useNavigate()
   const location = useLocation()
@@ -189,56 +189,59 @@ export default function AppShell({ role }) {
   }
 
   const sections = useMemo(() => {
+    let items
     if (role === 'platform') {
-      return [
+      items = [
         {
           title: 'PLATFORM',
           items: [
-            { label: 'Organizations', path: '/platform', icon: IconBuilding },
-            { label: 'User Management', path: '/platform/users', icon: IconUsers },
+            { label: 'Organizations', path: '/platform', pageKey: 'platform-organizations', icon: IconBuilding },
+            { label: 'User Management', path: '/platform/users', pageKey: 'platform-users', icon: IconUsers },
           ],
         },
       ]
-    }
-    if (role === 'cleaner') {
-      return [
+    } else {
+      items = [
+        {
+          title: 'OVERVIEW',
+          items: [{ label: 'Dashboard', path: '/admin', pageKey: 'dashboard', icon: IconDashboard }],
+        },
         {
           title: 'OPERATIONS',
           items: [
-            { label: 'My Tasks', path: '/cleaner/tasks', icon: IconTasks },
-            { label: 'Activity History', path: '/cleaner/history', icon: IconHistory },
+            { label: 'Room Tasks', path: '/admin/rooms', pageKey: 'room-tasks', icon: IconTracks },
+            { label: 'Bookings', path: '/admin/bookings', pageKey: 'bookings', icon: IconBookings },
+            { label: 'Task Management', path: '/admin/tasks', pageKey: 'task-management', icon: IconTasks },
+            { label: 'Task Tracking', path: '/admin/task-tracking', pageKey: 'task-tracking', icon: IconTaskTracking },
+            { label: 'Task Chat', path: '/admin/feed', pageKey: 'task-feed', icon: IconFeed },
+          ],
+        },
+        {
+          title: 'ADMINISTRATION',
+          items: [
+            { label: 'Room & Branch Setup', path: '/admin/rooms-setup', pageKey: 'room-setup', icon: IconSetup },
+            { label: 'Staff & Users', path: '/admin/users', pageKey: 'staff-users', icon: IconUsers },
+            ...(profile?.role === 'org_admin'
+              ? [{ label: 'Access Management', path: '/admin/access-management', pageKey: 'access-management', icon: IconUsers }]
+              : []),
+          ],
+        },
+        {
+          title: 'STAFF PAGES',
+          items: [
+            { label: 'Cleaner Tasks', path: '/cleaner/tasks', pageKey: 'cleaner-tasks', icon: IconTasks },
+            { label: 'Cleaner History', path: '/cleaner/history', pageKey: 'cleaner-history', icon: IconHistory },
           ],
         },
       ]
     }
-    return [
-      {
-        title: 'OVERVIEW',
-        items: [{ label: 'Dashboard', path: '/admin', icon: IconDashboard }],
-      },
-      {
-        title: 'OPERATIONS',
-        items: [
-          { label: 'Room Tasks', path: '/admin/rooms', icon: IconTracks },
-          { label: 'Bookings', path: '/admin/bookings', icon: IconBookings },
-          { label: 'Task Management', path: '/admin/tasks', icon: IconTasks },
-          { label: 'Task Tracking', path: '/admin/task-tracking', icon: IconTaskTracking },
-          { label: 'Task Chat', path: '/admin/feed', icon: IconFeed },
-        ],
-      },
-      ...(profile?.role === 'org_admin'
-        ? [
-            {
-              title: 'ADMINISTRATION',
-              items: [
-                { label: 'Room & Branch Setup', path: '/admin/rooms-setup', icon: IconSetup },
-                { label: 'Staff & Users', path: '/admin/users', icon: IconUsers },
-              ],
-            },
-          ]
-        : []),
-    ]
-  }, [role, profile?.role])
+    return items
+      .map((section) => ({
+        ...section,
+        items: section.items.filter((item) => pageKeys?.has(item.pageKey)),
+      }))
+      .filter((section) => section.items.length > 0)
+  }, [role, profile?.role, pageKeys])
 
   const flatItems = useMemo(() => sections.flatMap((s) => s.items.map((i) => ({ ...i, section: s.title }))), [sections])
   const currentItem = flatItems.find((item) => item.path === location.pathname)
@@ -248,7 +251,7 @@ export default function AppShell({ role }) {
       ? 'Platform Admin'
       : profile?.role === 'org_admin'
         ? 'Organization Admin'
-        : role === 'admin'
+        : profile?.role === 'admin'
           ? 'Operations Admin'
           : 'Staff Member'
 

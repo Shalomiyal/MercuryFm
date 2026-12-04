@@ -12,6 +12,9 @@ const { getAdminClient, verifyTenantCaller } = vi.hoisted(() => ({
 }))
 
 vi.mock('../server/lib/serverSupabase.js', () => ({ getAdminClient }))
+vi.mock('../server/lib/pageAccess.js', () => ({
+  requirePageAccess: vi.fn(async () => ({})),
+}))
 vi.mock('../server/handlers/media/_tenant.js', () => ({
   json: (response, status, body) => response.status(status).send(body),
   verifyTenantCaller,

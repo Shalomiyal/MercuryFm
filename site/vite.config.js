@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url))
 const apiRoot = path.join(rootDir, 'server', 'handlers')
+const apiCatchAllPath = path.join(rootDir, 'api', '[...path].js')
 const MAX_LOCAL_BODY_BYTES = 8 * 1024 * 1024
 
 function localApiError(outgoing, status, error) {
@@ -46,6 +47,14 @@ function localApiPlugin() {
             }
           }
 
+          const usesCatchAll =
+            !handlerPath ||
+            !fs.existsSync(handlerPath) ||
+            !fs.statSync(handlerPath).isFile()
+          if (usesCatchAll && fs.existsSync(apiCatchAllPath)) {
+            handlerPath = apiCatchAllPath
+          }
+
           if (!handlerPath || !fs.existsSync(handlerPath) || !fs.statSync(handlerPath).isFile()) {
             return localApiError(outgoing, 404)
           }
@@ -76,6 +85,7 @@ function localApiPlugin() {
 
           const url = new URL(incoming.url || '/', 'http://localhost')
           const query = Object.fromEntries(url.searchParams.entries())
+          if (usesCatchAll) query.path = segments
           if (segments[0] === 'media' && segments.length === 2 &&
               !['start', 'chunk', 'complete'].includes(segments[1])) {
             query.id = segments[1]

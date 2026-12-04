@@ -1,6 +1,7 @@
 import { getAdminClient, verifyUser } from '../lib/serverSupabase.js'
 import { generateTemporaryPassword } from '../lib/passwords.js'
 import { writeAuditLog } from '../lib/audit.js'
+import { requirePageAccess } from '../lib/pageAccess.js'
 
 function json(response, status, body) {
   response.setHeader('Content-Type', 'application/json')
@@ -13,6 +14,8 @@ export default async function handler(request, response) {
   if (request.method !== 'POST') {
     return json(response, 405, { error: 'Method not allowed' })
   }
+  const pageCaller = await requirePageAccess(request, response, 'staff-users')
+  if (!pageCaller) return
 
   const { client: serverClient, error: configError } = getAdminClient()
   if (configError) {

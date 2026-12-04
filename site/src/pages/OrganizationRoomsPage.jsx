@@ -67,6 +67,7 @@ export default function OrganizationRoomsPage() {
   const { profile } = useAuth()
   const { revision } = useDataRefresh()
   const isPlatformAdmin = profile?.role === 'platform_admin'
+  const canManageRooms = isPlatformAdmin || profile?.role === 'org_admin'
   const [organizations, setOrganizations] = useState([])
   const [orgId, setOrgId] = useState(() => profile?.org_id || '')
   const [organization, setOrganization] = useState(null)
@@ -170,7 +171,7 @@ export default function OrganizationRoomsPage() {
       room_id: room.room_id,
     }))
     setSavedRows(dbRows)
-    setRows(draft.exists ? draft.rows : dbRows)
+    setRows(canManageRooms && draft.exists ? draft.rows : dbRows)
     setLoading(false)
   }
 
@@ -202,6 +203,7 @@ export default function OrganizationRoomsPage() {
 
   // Draft rows stay on this device until the admin saves them to the database.
   useEffect(() => {
+    if (!canManageRooms) return
     if (!orgId) return
     try {
       if (isDirty) {
@@ -212,7 +214,7 @@ export default function OrganizationRoomsPage() {
     } catch {
       // Storage may be unavailable/private; the draft still lives in memory.
     }
-  }, [rows, orgId, isDirty])
+  }, [rows, orgId, isDirty, canManageRooms])
 
   function clearMessages() {
     setError('')
@@ -312,6 +314,7 @@ export default function OrganizationRoomsPage() {
   async function saveRooms(event) {
     event.preventDefault()
     clearMessages()
+    if (!canManageRooms) return
     if (!orgId) {
       setError('Choose an organization first.')
       return
@@ -361,7 +364,11 @@ export default function OrganizationRoomsPage() {
         <div>
           <p className="eyebrow">Room management</p>
           <h2>Room &amp; Branch Setup</h2>
-          <p className="page-subtitle">Edit the room list below, then save it to this organization.</p>
+          <p className="page-subtitle">
+            {canManageRooms
+              ? 'Edit the room list below, then save it to this organization.'
+              : 'View the room list for this organization.'}
+          </p>
         </div>
         <div className="toolbar-actions">
           <button
@@ -390,7 +397,7 @@ export default function OrganizationRoomsPage() {
         </label>
       )}
 
-      {organization?.rooms_locked && (
+      {canManageRooms && organization?.rooms_locked && (
         <div className="notice" role="status">
           Room data has been loaded for this organization before. You can still edit and save the list below.
         </div>
@@ -414,15 +421,17 @@ export default function OrganizationRoomsPage() {
               </p>
             </div>
             <div className="toolbar-actions">
-              {isDirty && <span className="badge warning">Unsaved changes</span>}
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={discardDraft}
-                disabled={!isDirty}
-              >
-                Discard changes
-              </button>
+              {canManageRooms && isDirty && <span className="badge warning">Unsaved changes</span>}
+              {canManageRooms && (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={discardDraft}
+                  disabled={!isDirty}
+                >
+                  Discard changes
+                </button>
+              )}
             </div>
           </div>
 
@@ -441,6 +450,7 @@ export default function OrganizationRoomsPage() {
                     onChange={(event) => setBranchId(event.target.value)}
                     placeholder="e.g. downtown"
                     autoComplete="off"
+                    disabled={!canManageRooms}
                   />
                 </label>
                 <label>
@@ -450,9 +460,10 @@ export default function OrganizationRoomsPage() {
                     onChange={(event) => setRoomId(event.target.value)}
                     placeholder="e.g. 101"
                     autoComplete="off"
+                    disabled={!canManageRooms}
                   />
                 </label>
-                <button type="button" className="secondary-button add-room-button" onClick={addRow}>
+                <button type="button" className="secondary-button add-room-button" onClick={addRow} disabled={!canManageRooms}>
                   + Add room
                 </button>
               </div>
@@ -469,7 +480,7 @@ export default function OrganizationRoomsPage() {
                   <p className="field-hint">Excel (.xlsx) or CSV with branch_id and room_id columns.</p>
                 </div>
                 <div className="toolbar-actions">
-                  <button type="button" className="text-button" onClick={() => fileRef.current?.click()}>
+                  <button type="button" className="text-button" onClick={() => fileRef.current?.click()} disabled={!canManageRooms}>
                     Choose file
                   </button>
                   {fileName && <span className="upload-ready">{fileName}</span>}
@@ -480,6 +491,7 @@ export default function OrganizationRoomsPage() {
                   accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
                   onChange={readFile}
                   hidden
+                  disabled={!canManageRooms}
                 />
               </div>
             </div>
@@ -524,6 +536,7 @@ export default function OrganizationRoomsPage() {
                               value={row.branch_id}
                               onChange={(event) => updateRow(originalIndex, 'branch_id', event.target.value)}
                               aria-label={`Branch ID for row ${originalIndex + 1}`}
+                              readOnly={!canManageRooms}
                             />
                           </td>
                           <td>
@@ -531,6 +544,7 @@ export default function OrganizationRoomsPage() {
                               value={row.room_id}
                               onChange={(event) => updateRow(originalIndex, 'room_id', event.target.value)}
                               aria-label={`Room ID for row ${originalIndex + 1}`}
+                              readOnly={!canManageRooms}
                             />
                           </td>
                           <td className="table-actions">
@@ -538,6 +552,7 @@ export default function OrganizationRoomsPage() {
                               type="button"
                               className="text-button danger"
                               onClick={() => removeRow(originalIndex)}
+                              disabled={!canManageRooms}
                             >
                               Remove
                             </button>
@@ -563,9 +578,11 @@ export default function OrganizationRoomsPage() {
               <span className="field-hint">
                 {isDirty ? 'You have unsaved changes on this device.' : 'Everything here matches the saved room list.'}
               </span>
-              <button type="submit" className="primary-button" disabled={saving || !rows.length}>
-                {saving ? 'Saving...' : `Save ${rows.length || ''} room(s) to database`}
-              </button>
+              {canManageRooms && (
+                <button type="submit" className="primary-button" disabled={saving || !rows.length}>
+                  {saving ? 'Saving...' : `Save ${rows.length || ''} room(s) to database`}
+                </button>
+              )}
             </div>
           </form>
         </section>

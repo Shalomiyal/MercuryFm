@@ -3,6 +3,7 @@ import {
   poolForDb,
   pgIdent,
 } from './_tenant.js'
+import { requireAnyPageAccess } from '../../lib/pageAccess.js'
 
 export default async function handler(request, response) {
   if (request.method !== 'GET' && request.method !== 'HEAD') {
@@ -24,6 +25,15 @@ export default async function handler(request, response) {
     response.status(400).json({ error: 'Media ID is required' })
     return
   }
+  const pageCaller = await requireAnyPageAccess(
+    request,
+    response,
+    ['cleaner'].includes(caller.profile.role)
+      ? ['cleaner-tasks', 'cleaner-history']
+      : ['bookings', 'room-tasks', 'task-tracking', 'task-feed'],
+  )
+  if (!pageCaller) return
+
   const schema = pgIdent(caller.organization.schema_name)
   const pool = poolForDb()
   const client = await pool.connect()

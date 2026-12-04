@@ -1,4 +1,5 @@
 import { getAdminClient, verifyUser } from '../lib/serverSupabase.js'
+import { requirePageAccess } from '../lib/pageAccess.js'
 
 function json(response, status, body) {
   response.setHeader('Content-Type', 'application/json')
@@ -9,6 +10,8 @@ export default async function handler(request, response) {
   if (request.method !== 'GET') {
     return json(response, 405, { error: 'Method not allowed' })
   }
+  const pageCaller = await requirePageAccess(request, response, 'room-setup')
+  if (!pageCaller) return
 
   const { client: serverClient, error: configError } = getAdminClient()
   if (configError) {
@@ -24,8 +27,8 @@ export default async function handler(request, response) {
   if (profileError || !profile) {
     return json(response, 403, { error: 'Could not verify your profile' })
   }
-  if (!['platform_admin', 'org_admin'].includes(profile.role)) {
-    return json(response, 403, { error: 'Platform admin or organization admin access required' })
+  if (!['platform_admin', 'org_admin', 'admin', 'cleaner'].includes(profile.role)) {
+    return json(response, 403, { error: 'Organization access required' })
   }
 
   let targetOrgId = profile.org_id

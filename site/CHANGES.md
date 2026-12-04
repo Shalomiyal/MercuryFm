@@ -8,6 +8,26 @@ Status meanings:
 - **ADDED** — implemented in this pass.
 - **SKIPPED — reason** — intentionally not done, with the reason and the file to check where relevant.
 
+## Page-level permissions
+
+| Item | Status | Files touched |
+| --- | --- | --- |
+| Stable route catalog, role defaults, per-user grant/revoke overrides, organization-scoped validation, and audit entries | ADDED | `supabase/migrations/20261204200000_page_level_permissions.sql` |
+| Restrict Cleaner Tasks and Cleaner History to cleaner accounts only | ADDED | `supabase/migrations/20261204201000_cleaner_pages_role_scope.sql`, `src/components/AppShell.jsx` |
+| Enforce Access Management as org-admin-only in the database | ADDED | `supabase/migrations/20261204202000_access_management_org_admin_only.sql` |
+| Allow org admins to assign any organization page (except Access Management) to an admin or cleaner | ADDED | `server/handlers/page-access.js`, `supabase/migrations/20261204203000_assign_role_eligible_pages.sql`, `supabase/migrations/20261204204000_all_organization_pages_assignable.sql` |
+| Filter Access Management users by role and individual user | ADDED | `src/pages/AccessManagementPage.jsx` |
+| Restrictive page permission policies for tenant PostgREST/RLS, cross-user profile reads, and work-media Storage, including future tenant provisioning | ADDED | `supabase/migrations/20261204200000_page_level_permissions.sql`, `supabase/templates/reset/updated-provision-organization.sql`, `supabase/templates/reset/work-media-storage.sql`, `docs/platform.sql` |
+| Fresh permission checks on page APIs, sensitive existing handlers, dashboard/task RPCs, and user-list RPC | ADDED | `server/lib/pageAccess.js`, `server/handlers/page-access.js`, `server/handlers/*.js`, `api/[...path].js`, `supabase/migrations/20261204200000_page_level_permissions.sql` |
+| Permission-aware navigation and route guards; org-admin checklist UI with confirmation, role and user filters; optional pages are unchecked until selected | ADDED | `src/contexts/AuthContext.jsx`, `src/components/ProtectedRoute.jsx`, `src/components/AppShell.jsx`, `src/pages/AccessManagementPage.jsx`, `src/styles.css`, `src/App.jsx` |
+| Focused permission API and route-guard tests | ADDED | `tests/pageAccess.test.js`, `tests/pageAccessRoute.test.jsx` |
+
+The route catalog preserves current role defaults at rollout. Explicit user
+overrides can revoke role-default pages; organization admins can grant any
+organization page to admins and cleaners, except Access Management. Apply the
+latest migration before deploying the application changes. Permission checks
+use live database state, so revokes take effect on the next request.
+
 ## Automatic tenant provisioning
 
 | Item | Status | Files touched |
@@ -114,7 +134,7 @@ still removes storage objects when media metadata cannot be saved.
 | Rollback and manage-user fixes | ADDED | `api/manage-user.js`, `api/create-organization.js` |
 | Media authorization, MIME allowlist, magic-byte and size validation | ADDED | `api/media/complete.js`, `api/media/start.js`, `api/media/chunk.js` |
 | Security response headers | ADDED | `vercel.json` |
-| Local Vite `/api` shim containment | ADDED | `vite.config.js` |
+| Local Vite `/api` shim containment and catch-all dispatch for endpoints without individual handler files (including `/api/pages`) | ADDED | `vite.config.js` |
 | Redirect allowlist validation | ADDED | `src/lib/authFlow.js` |
 | Unverified-access gate migration | ADDED | `supabase/migrations/20261124120000_gate_unverified_access.sql` |
 | rooms_locked display and handling | ADDED | `src/pages/OrganizationRoomsPage.jsx`, `src/pages/PlatformPage.jsx` |

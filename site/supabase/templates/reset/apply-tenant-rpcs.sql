@@ -212,9 +212,18 @@ returns table (
   is_active boolean, must_change_password boolean, created_at timestamptz
 )
 language plpgsql security definer set search_path = public as $fn$
+declare
+  v_page_access boolean;
 begin
   if not public.is_org_staff(p_schema) then
     raise exception 'Organization staff access required';
+  end if;
+  if to_regprocedure('public.has_page_access(text)') is not null then
+    execute 'select public.has_page_access($1)'
+      into v_page_access using 'staff-users';
+    if not coalesce(v_page_access, false) then
+      raise exception 'Organization staff access required' using errcode = '42501';
+    end if;
   end if;
   return query execute format($q$
     select m.id, m.full_name, m.nic, m.phone, m.role,

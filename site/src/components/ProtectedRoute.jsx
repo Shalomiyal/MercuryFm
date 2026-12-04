@@ -1,8 +1,33 @@
 import { Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 
+const ROUTE_PAGE_KEYS = {
+  '/admin': 'dashboard',
+  '/admin/rooms': 'room-tasks',
+  '/admin/bookings': 'bookings',
+  '/admin/tasks': 'task-management',
+  '/admin/templates': 'task-management',
+  '/admin/task-tracking': 'task-tracking',
+  '/admin/feed': 'task-feed',
+  '/admin/users': 'staff-users',
+  '/admin/rooms-setup': 'room-setup',
+  '/admin/access-management': 'access-management',
+  '/cleaner/tasks': 'cleaner-tasks',
+  '/cleaner/history': 'cleaner-history',
+  '/platform': 'platform-organizations',
+  '/platform/users': 'platform-users',
+}
+
 export default function ProtectedRoute({ role, roles }) {
-  const { session, profile, schemaName, loading } = useAuth()
+  const {
+    session,
+    profile,
+    schemaName,
+    loading,
+    pageKeys,
+    pageAccessLoading,
+    pageAccessError,
+  } = useAuth()
   const location = useLocation()
 
   if (loading) {
@@ -45,6 +70,24 @@ export default function ProtectedRoute({ role, roles }) {
         Your organization is unavailable or inactive.
       </div>
     )
+  }
+  const pageKey = ROUTE_PAGE_KEYS[location.pathname]
+  if (pageKey) {
+    if (pageAccessLoading) return <div className="page-state">Checking page access...</div>
+    if (pageAccessError) {
+      return (
+        <div className="page-state error" role="alert">
+          Page access could not be verified. Please refresh or contact your organization admin.
+        </div>
+      )
+    }
+    if (!pageKeys?.has(pageKey)) {
+      return (
+        <div className="page-state error" role="alert">
+          You do not have access to this page.
+        </div>
+      )
+    }
   }
   return <Outlet />
 }

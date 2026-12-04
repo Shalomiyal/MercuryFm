@@ -152,9 +152,18 @@ returns table (
   is_active boolean, must_change_password boolean, created_at timestamptz
 )
 language plpgsql security definer set search_path = public as $fn$
+declare
+  v_page_access boolean;
 begin
   if not public.is_org_staff(p_schema) then
     raise exception 'Organization staff access required';
+  end if;
+  if to_regprocedure('public.has_page_access(text)') is not null then
+    execute 'select public.has_page_access($1)'
+      into v_page_access using 'staff-users';
+    if not coalesce(v_page_access, false) then
+      raise exception 'Organization staff access required' using errcode = '42501';
+    end if;
   end if;
   return query execute format($q$
     select m.id, m.full_name, m.nic, m.phone, m.role,
@@ -495,9 +504,17 @@ begin
     language plpgsql security definer set search_path = %1$I, public as $b$
     declare
       v_template bigint;
+      v_page_access boolean;
     begin
       if not public.is_org_staff(%1$L) then
         return;
+      end if;
+      if to_regprocedure('public.has_page_access(text)') is not null then
+        execute 'select public.has_page_access($1)'
+          into v_page_access using 'task-management';
+        if not coalesce(v_page_access, false) then
+          raise exception 'Permission denied.' using errcode = '42501';
+        end if;
       end if;
 
       select a.template_id into v_template
@@ -757,6 +774,9 @@ begin
 
   perform public.ensure_tenant_members(s, oid);
   perform public.apply_work_media_to_schema(s);
+  if to_regprocedure('public.apply_page_access_policies_to_schema(text)') is not null then
+    perform public.apply_page_access_policies_to_schema(s);
+  end if;
   perform public.refresh_exposed_schemas();
   return oid;
 end $fn$;

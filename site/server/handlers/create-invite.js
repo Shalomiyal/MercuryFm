@@ -3,6 +3,7 @@ import { generateInviteCode, hashInviteCode } from '../lib/invites.js'
 import { rateLimit, clientIp } from '../lib/emailVerification.js'
 import { writeAuditLog } from '../lib/audit.js'
 import { sendRateLimited } from '../lib/rateLimit.js'
+import { requirePageAccess } from '../lib/pageAccess.js'
 
 function json(response, status, body) {
   response.setHeader('Content-Type', 'application/json')
@@ -13,6 +14,9 @@ export default async function handler(request, response) {
   if (request.method !== 'POST') {
     return json(response, 405, { error: 'Method not allowed' })
   }
+  const pageCaller = await requirePageAccess(request, response, 'staff-users')
+  if (!pageCaller) return
+
   const { client, error: configError } = getAdminClient()
   if (configError) {
     return json(response, 500, { error: 'Supabase server configuration is missing' })

@@ -8,6 +8,7 @@ import {
 } from 'react'
 import { supabase } from '../lib/supabase'
 import { clearTenantCache } from '../lib/db'
+import { apiUrl } from '../lib/api'
 
 const AuthContext = createContext(null)
 
@@ -84,10 +85,23 @@ async function loadProfile(userId) {
   return { profile: error ? null : data, schemaName: nextSchemaName }
 }
 
+async function loadPageAccess(accessToken) {
+  const response = await fetch(apiUrl('/me/pages'), {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
+  if (!response.ok) throw new Error('Page access could not be loaded')
+  const result = await response.json()
+  if (!Array.isArray(result.pages)) throw new Error('Page access response was invalid')
+  return result.pages
+}
+
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(null)
   const [profile, setProfile] = useState(null)
   const [schemaName, setSchemaName] = useState(null)
+  const [pages, setPages] = useState([])
+  const [pageAccessLoading, setPageAccessLoading] = useState(false)
+  const [pageAccessError, setPageAccessError] = useState(false)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -100,17 +114,38 @@ export function AuthProvider({ children }) {
       if (!nextSession) {
         setProfile(null)
         setSchemaName(null)
+        setPages([])
+        setPageAccessLoading(false)
+        setPageAccessError(false)
         setLoading(false)
         return
       }
 
       setLoading(true)
+      setPages([])
+      setPageAccessError(false)
+      setPageAccessLoading(true)
       const { profile: nextProfile, schemaName: nextSchema } =
         await loadProfile(nextSession.user.id)
       if (active) {
         setProfile(nextProfile)
         setSchemaName(nextSchema)
-        setLoading(false)
+        const canLoadPages =
+          nextProfile &&
+          nextProfile.email_verified !== false &&
+          !nextProfile.must_change_password
+        if (canLoadPages) {
+          try {
+            const nextPages = await loadPageAccess(nextSession.access_token)
+            if (active) setPages(nextPages)
+          } catch {
+            if (active) setPageAccessError(true)
+          }
+        }
+        if (active) {
+          setPageAccessLoading(false)
+          setLoading(false)
+        }
       }
     }
 
@@ -133,14 +168,61 @@ export function AuthProvider({ children }) {
     if (!currentSession?.user) {
       setProfile(null)
       setSchemaName(null)
+      setPages([])
+      setPageAccessError(false)
       return null
     }
     const { profile: nextProfile, schemaName: nextSchema } =
       await loadProfile(currentSession.user.id)
     setProfile(nextProfile)
     setSchemaName(nextSchema)
+    if (nextProfile && nextProfile.email_verified !== false && !nextProfile.must_change_password) {
+      try {
+        setPages(await loadPageAccess(currentSession.access_token))
+        setPageAccessError(false)
+      } catch {
+        setPages([])
+        setPageAccessError(true)
+      }
+    } else {
+      setPages([])
+      setPageAccessError(false)
+    }
     return nextProfile
   }, [])
+
+  const refreshPageAccess = useCallback(async () => {
+    const { data: { session: currentSession } } = await supabase.auth.getSession()
+    if (!currentSession?.access_token || !profile ||
+        profile.email_verified === false || profile.must_change_password) {
+      setPages([])
+      setPageAccessError(false)
+      return []
+    }
+    setPageAccessLoading(true)
+    try {
+      const currentPages = await loadPageAccess(currentSession.access_token)
+      setPages(currentPages)
+      setPageAccessError(false)
+      return currentPages
+    } catch {
+      setPages([])
+      setPageAccessError(true)
+      return []
+    } finally {
+      setPageAccessLoading(false)
+    }
+  }, [profile])
+
+  useEffect(() => {
+    const refreshOnFocus = () => {
+      if (!document.hidden) void refreshPageAccess()
+    }
+    window.addEventListener('focus', refreshOnFocus)
+    return () => window.removeEventListener('focus', refreshOnFocus)
+  }, [refreshPageAccess])
+
+  const pageKeys = useMemo(() => new Set(pages.map((page) => page.key)), [pages])
 
   const value = useMemo(
     () => ({
@@ -149,11 +231,18 @@ export function AuthProvider({ children }) {
       setProfile,
       loading,
       schemaName,
+      pages,
+      pageKeys,
+      pageAccessLoading,
+      pageAccessError,
       refreshProfile,
+      refreshPageAccess,
       signIn: (email, password) =>
         supabase.auth.signInWithPassword({ email, password }),
       signOut: async () => {
         clearTenantCache()
+        setPages([])
+        setPageAccessError(false)
         try {
           await supabase.auth.signOut({ scope: 'local' })
         } catch {
@@ -163,7 +252,18 @@ export function AuthProvider({ children }) {
         try { localStorage.clear() } catch { /* ignore */ }
       },
     }),
-    [session, profile, schemaName, loading, refreshProfile],
+    [
+      session,
+      profile,
+      schemaName,
+      loading,
+      pages,
+      pageKeys,
+      pageAccessLoading,
+      pageAccessError,
+      refreshProfile,
+      refreshPageAccess,
+    ],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

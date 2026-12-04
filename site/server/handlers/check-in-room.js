@@ -1,5 +1,6 @@
 import { getAdminClient } from '../lib/serverSupabase.js'
 import { json, verifyTenantCaller } from './media/_tenant.js'
+import { requirePageAccess } from '../lib/pageAccess.js'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const NIC_PATTERN = /^(?:\d{9}[vx]|\d{12})$/i
@@ -239,6 +240,8 @@ export default async function handler(request, response) {
   if (request.method !== 'POST') {
     return json(response, 405, { error: 'Method not allowed' })
   }
+  const pageCaller = await requirePageAccess(request, response, 'bookings')
+  if (!pageCaller) return
 
   let caller
   try {

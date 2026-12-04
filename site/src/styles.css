@@ -1058,6 +1058,108 @@ dialog.dialog {
   padding-top: 14px;
   border-top: 1px solid var(--color-border-subtle);
 }
+.permission-note {
+  margin: 0 0 16px;
+  padding: 12px 15px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface-subtle);
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+.permission-toolbar label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+.permission-user-list {
+  display: grid;
+  gap: 16px;
+}
+.permission-user-card {
+  padding: 18px;
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  background: var(--color-surface);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+}
+.permission-user-heading,
+.permission-user-identity,
+.permission-user-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.permission-user-heading {
+  margin-bottom: 16px;
+}
+.permission-user-identity {
+  justify-content: flex-start;
+  min-width: 0;
+}
+.permission-user-identity h3 {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: 15px;
+}
+.permission-user-identity p {
+  margin: 3px 0 0;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+.permission-page-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 8px;
+}
+.permission-page-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding: 11px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 9px;
+  cursor: pointer;
+}
+.permission-page-option:has(input:checked) {
+  border-color: var(--color-brand-border);
+  background: var(--color-brand-light);
+}
+.permission-page-option input {
+  flex: none;
+  margin: 3px 0 0;
+  accent-color: var(--color-brand-primary);
+}
+.permission-page-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+.permission-page-copy strong {
+  color: var(--color-text-primary);
+  font-size: 13px;
+}
+.permission-page-copy small {
+  color: var(--color-text-muted);
+  font-size: 11px;
+}
+.permission-default-label {
+  flex: none;
+  color: var(--color-text-muted);
+  font-size: 10px;
+}
+.permission-user-actions {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-border-subtle);
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
 .small-button {
   height: 32px !important;
   min-height: 32px !important;
@@ -1770,6 +1872,7 @@ dialog.dialog {
   .field-grid.two,
   .field-grid.three { grid-template-columns: 1fr; }
   .toolbar,
+  .permission-user-actions,
   .panel-heading,
   .rooms-table-head,
   .save-bar,

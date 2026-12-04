@@ -18,6 +18,12 @@ import signupUser from '../server/handlers/signup-user.js'
 import startSignup from '../server/handlers/start-signup.js'
 import verifyCode from '../server/handlers/verify-code.js'
 import updateRoomStatus from '../server/handlers/update-room-status.js'
+import {
+  mePages,
+  organizationUsers,
+  pages,
+  setUserPages,
+} from '../server/handlers/page-access.js'
 import mediaStart from '../server/handlers/media/start.js'
 import mediaChunk from '../server/handlers/media/chunk.js'
 import mediaComplete from '../server/handlers/media/complete.js'
@@ -44,6 +50,9 @@ const ROUTES = {
   'start-signup': startSignup,
   'verify-code': verifyCode,
   'update-room-status': updateRoomStatus,
+  'me/pages': mePages,
+  'org/users': organizationUsers,
+  pages,
   'media/start': mediaStart,
   'media/chunk': mediaChunk,
   'media/complete': mediaComplete,
@@ -67,6 +76,17 @@ export default async function handler(request, response) {
 
   if (ROUTES[key]) {
     return ROUTES[key](request, response)
+  }
+
+  if (
+    segments.length === 4 &&
+    segments[0] === 'org' &&
+    segments[1] === 'users' &&
+    segments[2] &&
+    segments[3] === 'pages'
+  ) {
+    request.query = { ...(request.query || {}), userId: segments[2] }
+    return setUserPages(request, response)
   }
 
   if (segments.length === 2 && segments[0] === 'media' && segments[1]) {

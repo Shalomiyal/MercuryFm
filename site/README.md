@@ -42,6 +42,8 @@ JWTs are verified against `SUPABASE_JWKS_URL`, and elevated database access uses
 There is no separate server process. `npm run dev` starts Vite and its local `/api` middleware,
 which runs the handlers in `api/` in the same process. Leave `VITE_API_BASE_URL` empty for local
 development. For production on Vercel, the same `api/` files become the serverless functions.
+Nested API paths must have matching nested files under `api/` (for example,
+`api/me/pages.js`); the local Vite catch-all does not provide production route matching.
 
 ## Email code verification
 

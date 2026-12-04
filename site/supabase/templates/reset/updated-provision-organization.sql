@@ -463,4 +463,5 @@ begin
 end $fn$;
 
 revoke all on function public.provision_organization(text,text) from public, anon, authenticated;
+grant execute on function public.provision_organization(text,text) to service_role;
 notify pgrst, 'reload schema';

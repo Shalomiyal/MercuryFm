@@ -763,6 +763,7 @@ end $fn$;
 
 -- Only the intended roles may call these functions.
 revoke all on function public.provision_organization(text,text)        from public, anon, authenticated;
+grant execute on function public.provision_organization(text,text)      to service_role;
 revoke all on function public.refresh_exposed_schemas()                 from public, anon, authenticated;
 revoke all on function public.ensure_tenant_members(text,uuid)            from public, anon, authenticated;
 revoke all on function public.sync_tenant_members()                       from public, anon, authenticated;

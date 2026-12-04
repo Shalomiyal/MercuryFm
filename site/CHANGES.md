@@ -8,6 +8,17 @@ Status meanings:
 - **ADDED** — implemented in this pass.
 - **SKIPPED — reason** — intentionally not done, with the reason and the file to check where relevant.
 
+## Automatic tenant provisioning
+
+| Item | Status | Files touched |
+| --- | --- | --- |
+| Forward migration refreshes `public.provision_organization()` from the maintained tenant template so new organizations receive the current schema automatically | ADDED | `supabase/migrations/20261204190000_refresh_provision_organization.sql`, `docs/MIGRATIONS.md` |
+
+The migration updates the shared provisioning function; it does not apply the
+existing-tenant schema migrations on a per-organization basis. Apply all
+pending timestamped migrations once during deployment. After that, platform
+admins do not need to run SQL when creating each organization.
+
 ## Digital guest check-in — Phase 1 (database)
 
 | Item | Status | Files touched |

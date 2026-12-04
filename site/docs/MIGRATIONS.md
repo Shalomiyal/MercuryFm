@@ -51,6 +51,12 @@ Verify the baseline with `npm run check:supabase`. `MISSING_RPCS` should print
 | 7 | `20261124120600_idempotent_template_assignment.sql` | `public.assign_template_tasks(date, uuid, bigint)` reuses an existing assignment on the unique `(work_date, cleaner_id, template_id)` key and copies template tasks only once. The client falls back to a read-then-insert path if missing. |
 | 8 | `20261202171000_guest_check_ins.sql` | Tenant check-in and additional-guest tables, admin-only RLS, `signature` media kind, concurrency-safe registration numbers, and the transactional `public.check_in_room()` RPC. |
 | 9 | `20261202180000_check_out_booking_details.sql` | Captures actual checkout time, checkout media and actor on the matching check-in; backfills existing history where a matching checkout can be identified. |
+| 10 | `20261202190000_check_in_additional_terms.sql` | Adds admin-defined check-in terms to existing tenant records and updates the check-in wrapper. |
+| 11 | `20261204150000_check_in_payment_methods.sql` | Allows the current payment methods while preserving historical payment values, and updates the check-in wrapper. |
+| 12 | `20261204160000_check_in_confirmation.sql` | Adds the selected check-in confirmer to existing tenants and validates organization membership in the wrapper. |
+| 13 | `20261204170000_assign_room_clean_task.sql` | Adds the organization-scoped room-clean assignment RPC. |
+| 14 | `20261204180000_require_checkout_for_room_clean_task.sql` | Requires checkout before assignment and safely refreshes pending room-clean tasks. |
+| 15 | `20261204190000_refresh_provision_organization.sql` | Refreshes the stored organization-provisioning function so future organizations receive the current tenant schema and grants automatically. |
 
 Apply them with the Supabase CLI:
 
@@ -84,6 +90,16 @@ columns and trigger for newly provisioned organizations.
 The guest-check-in migration drops and recreates only the tenant
 `media_kind_check` constraint so it can also allow `signature`. Existing
 `photo`/`video` rows are not changed or removed.
+
+Apply the remaining check-in and room-clean migrations in the order shown in
+the table. They update existing tenant schemas and the shared RPCs. The final
+`20261204190000_refresh_provision_organization.sql` migration also replaces
+the stored `public.provision_organization()` function from the maintained
+provisioning template. After this one-time deployment, platform-admin
+organization creation uses the refreshed function; no per-organization SQL
+setup is needed. The provisioning-function migration creates the schema for
+future organizations, while the earlier tenant migrations update organizations
+that already exist.
 
 ## Verification
 

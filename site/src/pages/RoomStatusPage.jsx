@@ -34,6 +34,27 @@ function roomKey(branchId, roomId) {
   return JSON.stringify([branchId, roomId])
 }
 
+function getStatusBadgeStyle(status) {
+  const styles = {
+    pending: {
+      background: 'var(--color-warning-bg, #fffbeb)',
+      color: 'var(--color-warning, #b45309)',
+      borderColor: 'var(--color-warning-border, #fde68a)'
+    },
+    approved: {
+      background: 'var(--color-success-bg, #ecfdf5)',
+      color: 'var(--color-success, #059669)',
+      borderColor: 'var(--color-success-border, #bbf7d0)'
+    },
+    rejected: {
+      background: 'var(--color-error-bg, #fef2f2)',
+      color: 'var(--color-error, #dc2626)',
+      borderColor: 'var(--color-error-border, #fecaca)'
+    }
+  }
+  return styles[status] || styles.pending
+}
+
 export default function RoomStatusPage() {
   const { profile, schemaName } = useAuth()
   const { revision } = useDataRefresh()
@@ -79,6 +100,12 @@ export default function RoomStatusPage() {
   const [history, setHistory] = useState([])
   const [historyLoading, setHistoryLoading] = useState(false)
   const [historyError, setHistoryError] = useState('')
+
+  // Room Change Requests state
+  const [rcrTab, setRcrTab] = useState('rooms') // 'rooms' | 'requests'
+  const [changeRequests, setChangeRequests] = useState([])
+  const [changeRequestsLoading, setChangeRequestsLoading] = useState(false)
+  const [changeRequestsError, setChangeRequestsError] = useState('')
 
   const canManageStatus =
     profile?.role === 'org_admin' || profile?.role === 'admin'
@@ -194,9 +221,41 @@ export default function RoomStatusPage() {
     setLoading(false)
   }, [])
 
+  const loadChangeRequests = useCallback(async () => {
+    if (!canManageStatus) return
+    setChangeRequestsLoading(true)
+    setChangeRequestsError('')
+    let orgDb
+    try {
+      orgDb = await db()
+    } catch (tenantError) {
+      setChangeRequestsError(tenantError.message)
+      setChangeRequestsLoading(false)
+      return
+    }
+    try {
+      const { data, error } = await orgDb
+        .from('room_change_requests')
+        .select('id, original_room_id, requested_room_id, guest_name, reason, status, requested_at, processed_at, processed_by')
+        .order('requested_at', { ascending: false })
+        .limit(100)
+      if (error) throw error
+      setChangeRequests(data || [])
+    } catch (err) {
+      setChangeRequestsError(friendlyError(err))
+    }
+    setChangeRequestsLoading(false)
+  }, [canManageStatus])
+
   useEffect(() => {
     loadRooms()
   }, [loadRooms, revision])
+
+  useEffect(() => {
+    if (rcrTab === 'requests') {
+      loadChangeRequests()
+    }
+  }, [loadChangeRequests, rcrTab, revision])
 
   useEffect(() => {
     if (actionType !== 'check_in') return undefined
@@ -884,82 +943,217 @@ export default function RoomStatusPage() {
     checkInForm.extraGuests.every((guest) => guest.name.trim()),
   )
 
-  return (
-    <section className="content-page">
-      <PageHeader
-        eyebrow="Work Track Operations"
-        title="Room Tasks & Room Status"
-        subtitle="Monitor live room readiness, cleaning progress, and status audit history by track."
+
+  // Build content for each tab
+  const roomsContent = (
+    <>
+      <DataTable
+        columns={columns}
+        rows={roomPagination.visible(visibleRooms)}
+        rowKey={(room) => `${room.branch_id}:${room.room_id}`}
+        sortBy={sortBy}
+        sortDir={sortDir}
+        onSort={handleSort}
+        emptyTitle="No rooms match your filters"
+        emptyDescription="Try clearing the search query or selecting All Branches."
       />
+      <LoadMoreButton
+        remaining={roomPagination.remaining}
+        onClick={roomPagination.showMore}
+      />
+    </>
+  )
 
-      <div className="wt-kpi-grid">
-        <StatCard label="Total Units" value={rooms.length} sublabel={`${branches.length} work tracks`} tone="primary" />
-        <StatCard label="Ready" value={readyCount} sublabel="Cleared for occupancy" tone="success" />
-        <StatCard label="Cleaning Active" value={cleaningCount} sublabel="In progress now" tone="warning" />
-        <StatCard label="Needs Attention" value={checkoutCount} sublabel="Checked out" tone="info" />
-      </div>
+  const requestsContent = changeRequestsLoading ? (
+    <div className="page-state-inline">Loading room change requests...</div>
+  ) : changeRequestsError ? (
+    <EmptyState
+      tone="error"
+      title="Could not load room change requests"
+      description={changeRequestsError}
+      action={<button type="button" className="secondary-button" onClick={loadChangeRequests}>Retry</button>}
+    />
+  ) : changeRequests.length === 0 ? (
+    <EmptyState
+      title="No room change requests"
+      description="No pending, approved, or rejected room change requests."
+    />
+  ) : (
+    <div className="template-grid" style={{ gridTemplateColumns: '1fr' }}>
+      {changeRequests.map((req) => (
+        <article className="template-card" key={req.id}>
+          <div className="template-card-heading">
+            <div>
+              <h3>Room Change Request</h3>
+              <p>{req.original_room_id} → {req.requested_room_id}</p>
+            </div>
+            <span className="count-badge" style={getStatusBadgeStyle(req.status)}>
+              {req.status}
+            </span>
+          </div>
+          <div style={{ marginTop: 12, display: 'grid', gap: 8, fontSize: 13, color: 'var(--color-text-secondary)' }}>
+            <div><strong>Guest:</strong> {req.guest_name}</div>
+            <div><strong>From Room:</strong> {req.original_room_id}</div>
+            <div><strong>To Room:</strong> {req.requested_room_id}</div>
+            {req.reason && <div><strong>Reason:</strong> {req.reason}</div>}
+            <div><strong>Requested:</strong> {formatDateTime(req.requested_at)}</div>
+            {req.processed_at && <div><strong>Processed:</strong> {formatDateTime(req.processed_at)}</div>}
+            {req.processed_by && <div><strong>Processed by:</strong> {req.processed_by}</div>}
+          </div>
+          <div className="card-actions">
+            {req.status === 'pending' && (
+              <>
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={async () => {
+                    const { error } = await supabase.rpc('approve_room_change', {
+                      p_org_id: profile?.org_id,
+                      p_request_id: req.id,
+                      p_user_id: profile?.id,
+                    })
+                    if (error) {
+                      toast(friendlyError(error), { tone: 'error' })
+                    } else {
+                      toast('Room change approved. Cleaner assigned.', { tone: 'success' })
+                      await loadChangeRequests()
+                    }
+                  }}
+                  disabled={saving}
+                >
+                  Approve
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button danger"
+                  onClick={async () => {
+                    const { error } = await supabase.rpc('reject_room_change', {
+                      p_org_id: profile?.org_id,
+                      p_request_id: req.id,
+                      p_user_id: profile?.id,
+                    })
+                    if (error) {
+                      toast(friendlyError(error), { tone: 'error' })
+                    } else {
+                      toast('Room change rejected.', { tone: 'warning' })
+                      await loadChangeRequests()
+                    }
+                  }}
+                  disabled={saving}
+                >
+                  Reject
+                </button>
+              </>
+            )}
+          </div>
+        </article>
+      ))}
+    </div>
+  )
 
-      <div className="toolbar" style={{ marginBottom: 16 }}>
-        <label className="search-field">
-          <span className="sr-only">Search rooms</span>
-          <input
-            type="search"
-            placeholder="Search room or work track..."
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
+      return (
+        <section className="content-page">
+          <PageHeader
+            eyebrow="Work Track Operations"
+            title="Room Tasks & Room Status"
+            subtitle="Monitor live room readiness, cleaning progress, and status audit history by track."
           />
-        </label>
-        <div className="toolbar-actions">
-          <select aria-label="Work track filter" value={branch} onChange={(event) => setBranch(event.target.value)}>
-            <option value="all">All Branches</option>
-            {branches.map((item) => (
-              <option key={item.branch_id} value={item.branch_id}>{item.branch_id}</option>
-            ))}
-          </select>
-          <select aria-label="Status filter" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
-            <option value="all">All Statuses</option>
-            {ROOM_STATUSES.map(([val, lbl]) => (
-              <option key={val} value={val}>{lbl}</option>
-            ))}
-          </select>
-        </div>
-      </div>
 
-      {roomTaskError && (
-        <p className="field-error" role="alert">
-          Could not load room cleaning assignments: {roomTaskError}
-        </p>
-      )}
+          <div className="wt-kpi-grid">
+            <StatCard label="Total Units" value={rooms.length} sublabel={`${branches.length} work tracks`} tone="primary" />
+            <StatCard label="Ready" value={readyCount} sublabel="Cleared for occupancy" tone="success" />
+            <StatCard label="Cleaning Active" value={cleaningCount} sublabel="In progress now" tone="warning" />
+            <StatCard label="Needs Attention" value={checkoutCount} sublabel="Checked out" tone="info" />
+          </div>
 
-      {loading ? (
-        <div className="page-state-inline">Loading work tracks...</div>
-      ) : error ? (
-        <EmptyState
-          tone="error"
-          title="Could not load work tracks"
-          description={error}
-          action={<button type="button" className="secondary-button" onClick={loadRooms}>Retry</button>}
-        />
-      ) : (
-        <>
-          <DataTable
-            columns={columns}
-            rows={roomPagination.visible(visibleRooms)}
-            rowKey={(room) => `${room.branch_id}:${room.room_id}`}
-            sortBy={sortBy}
-            sortDir={sortDir}
-            onSort={handleSort}
-            emptyTitle="No rooms match your filters"
-            emptyDescription="Try clearing the search query or selecting All Branches."
-          />
-          <LoadMoreButton
-            remaining={roomPagination.remaining}
-            onClick={roomPagination.showMore}
-          />
-        </>
-      )}
+          {/* Tab Navigation: Rooms / Room Change Requests */}
+          <div className="toolbar" style={{ marginBottom: 16, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: 4, background: 'var(--color-surface-subtle)', padding: 4, borderRadius: 8 }}>
+              <button
+                type="button"
+                className={`secondary-button ${rcrTab === 'rooms' ? 'primary-button' : ''}`}
+                style={{ borderRadius: 6, fontSize: 13 }}
+                onClick={() => setRcrTab('rooms')}
+              >
+                Rooms
+              </button>
+              <button
+                type="button"
+                className={`secondary-button ${rcrTab === 'requests' ? 'primary-button' : ''}`}
+                style={{ borderRadius: 6, fontSize: 13 }}
+                onClick={() => setRcrTab('requests')}
+                disabled={!canManageStatus}
+              >
+                Room Change Requests
+                {canManageStatus && (
+                  <span className="count-badge" style={{ marginLeft: 6 }}>
+                    {changeRequests.filter((r) => r.status === 'pending').length}
+                  </span>
+                )}
+              </button>
+            </div>
+            {rcrTab === 'requests' && (
+              <button
+                type="button"
+                className="secondary-button"
+                style={{ marginLeft: 'auto' }}
+                onClick={loadChangeRequests}
+                disabled={changeRequestsLoading}
+              >
+                {changeRequestsLoading ? 'Refreshing...' : 'Refresh'}
+              </button>
+            )}
+          </div>
 
-      {/* Action Modal for check-in bill and optional ID photos, checkout, or ready inspection */}
+          <div className="toolbar" style={{ marginBottom: 16 }}>
+            <label className="search-field">
+              <span className="sr-only">Search rooms</span>
+              <input
+                type="search"
+                placeholder="Search room or work track..."
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+            </label>
+            <div className="toolbar-actions">
+              <select aria-label="Work track filter" value={branch} onChange={(event) => setBranch(event.target.value)}>
+                <option value="all">All Branches</option>
+                {branches.map((item) => (
+                  <option key={item.branch_id} value={item.branch_id}>{item.branch_id}</option>
+                ))}
+              </select>
+              <select aria-label="Status filter" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+                <option value="all">All Statuses</option>
+                {ROOM_STATUSES.map(([val, lbl]) => (
+                  <option key={val} value={val}>{lbl}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {roomTaskError && (
+            <p className="field-error" role="alert">
+              Could not load room cleaning assignments: {roomTaskError}
+            </p>
+          )}
+
+          {/* Main Content Area */}
+          {loading ? (
+            <div className="page-state-inline">Loading work tracks...</div>
+          ) : error ? (
+            <EmptyState
+              tone="error"
+              title="Could not load work tracks"
+              description={error}
+              action={<button type="button" className="secondary-button" onClick={loadRooms}>Retry</button>}
+            />
+          ) : rcrTab === 'requests' ? (
+            requestsContent
+          ) : (
+            roomsContent
+          )}
+
+          {/* Action Modal for check-in bill and optional ID photos, checkout, or ready inspection */}
       {actionRoom && actionType && (
         <div
           className={`modal-backdrop ${actionType === 'check_in' ? 'check-in-backdrop' : ''}`}

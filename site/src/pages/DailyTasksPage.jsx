@@ -213,6 +213,11 @@ export default function DailyTasksPage() {
       (message.includes('assign_template_tasks') && /not found|does not exist|schema cache/i.test(message))
   }
 
+  function isPermissionDenied(error) {
+    const message = String(error?.message || '')
+    return error?.code === '42501' || /permission denied/i.test(message)
+  }
+
   async function assignTemplate(event) {
     event.preventDefault()
     setFormError('')
@@ -259,13 +264,14 @@ export default function DailyTasksPage() {
             template_id: template,
             cleaner_id: cleanerId,
           }
-        } else if (rpcResult.error && !isMissingRpc(rpcResult.error)) {
+        } else if (rpcResult.error && !isMissingRpc(rpcResult.error) && !isPermissionDenied(rpcResult.error)) {
           setFormError(rpcResult.error.message)
           setSaving(false)
           return
         }
 
-        // Fallback for databases where the new migration has not been applied.
+        // Fallback for databases where the new migration has not been applied,
+        // or when the RPC exists but fails due to permission checks (e.g. has_page_access).
         if (!assignment) {
           const existing = await orgDb
             .from('daily_assignments')

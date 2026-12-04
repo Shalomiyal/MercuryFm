@@ -3001,6 +3001,13 @@ textarea::placeholder {
   cursor: pointer;
 }
 
+.room-clean-assignment {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 
 /* ══════════════════════════════════════════════════════════════════════════════
    WORK TRACK — GLOBAL DESIGN SYSTEM COMPONENTS & SHELL

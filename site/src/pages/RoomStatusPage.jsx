@@ -664,6 +664,10 @@ export default function RoomStatusPage() {
       setAssignError('Select a cleaning staff member.')
       return
     }
+    if (roomToAssign.current_status !== 'check_out') {
+      setAssignError('This room can be assigned for cleaning after checkout.')
+      return
+    }
 
     const startedAt = new Date()
     const finishesAt = new Date(startedAt.getTime() + 3 * 60 * 60 * 1000)
@@ -718,19 +722,26 @@ export default function RoomStatusPage() {
       label: 'Assigned Worker',
       render: (room) => {
         const worker = roomCleaningWorkers[roomKey(room.branch_id, room.room_id)]
-        if (worker) return worker.cleanerName
         if (roomTaskError) {
           return <span className="field-error" title={roomTaskError}>Unavailable</span>
         }
-        if (!canManageStatus) return 'Not assigned'
+        if (room.current_status !== 'check_out') {
+          return worker
+            ? <span title="Room cleaning can begin after checkout.">{worker.cleanerName} · waiting for checkout</span>
+            : <span className="field-hint">Available after checkout</span>
+        }
+        if (!canManageStatus) return worker?.cleanerName || 'Not assigned'
         return (
-          <button
-            type="button"
-            className="secondary-button"
-            onClick={() => openAssignStaff(room)}
-          >
-            Assign staff
-          </button>
+          <div className="room-clean-assignment">
+            {worker ? <span>{worker.cleanerName}</span> : null}
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => openAssignStaff(room)}
+            >
+              {worker ? 'Change staff' : 'Assign staff'}
+            </button>
+          </div>
         )
       },
     },

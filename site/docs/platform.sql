@@ -1225,10 +1225,12 @@ as $function$
 declare
   v_schema text;
   v_cleaner_is_active boolean;
-  v_room_matches_branch boolean;
+  v_room_status text;
   v_assignment_id bigint;
   v_existing_cleaner_id uuid;
   v_task_id bigint;
+  v_has_task_run boolean;
+  v_assignment_is_single_task boolean;
 begin
   v_schema := public.my_schema();
   if v_schema is null then
@@ -1259,14 +1261,17 @@ begin
   end if;
 
   execute format(
-    'select exists (
-       select 1 from %I.rooms
-        where room_id = $1 and branch_id = $2
-     )',
+    'select current_status::text
+       from %I.rooms
+      where room_id = $1 and branch_id = $2
+      for update',
     v_schema
-  ) into v_room_matches_branch using p_room_id, p_branch_id;
-  if not v_room_matches_branch then
+  ) into v_room_status using p_room_id, p_branch_id;
+  if v_room_status is null then
     raise exception 'Selected room does not belong to the selected branch.';
+  end if;
+  if v_room_status is distinct from 'check_out' then
+    raise exception 'Room cleaning can only be assigned after checkout.';
   end if;
 
   perform pg_advisory_xact_lock(
@@ -1296,10 +1301,48 @@ begin
     using p_work_date, p_branch_id, p_room_id;
 
   if v_task_id is not null then
-    if v_existing_cleaner_id = p_cleaner_id then
+    execute format(
+      'select exists (
+         select 1 from %I.task_runs where daily_task_id = $1
+       )',
+      v_schema
+    ) into v_has_task_run using v_task_id;
+    if v_has_task_run then
+      if v_existing_cleaner_id = p_cleaner_id then
+        return v_task_id;
+      end if;
+      raise exception 'Room-clean task has already started and cannot be reassigned.';
+    end if;
+
+    execute format(
+      'select count(*) = 1 from %I.daily_tasks where assignment_id = $1',
+      v_schema
+    ) into v_assignment_is_single_task using v_assignment_id;
+    if v_assignment_is_single_task then
+      execute format(
+        'update %I.daily_assignments set cleaner_id = $1 where id = $2',
+        v_schema
+      ) using p_cleaner_id, v_assignment_id;
+    elsif v_existing_cleaner_id is distinct from p_cleaner_id then
+      execute format(
+        'insert into %I.daily_assignments (work_date, cleaner_id, template_id)
+         values ($1, $2, null)
+         returning id',
+        v_schema
+      ) into v_assignment_id using p_work_date, p_cleaner_id;
+      execute format(
+        'update %I.daily_tasks
+            set assignment_id = $1, start_by = $2, finish_by = $3
+          where id = $4',
+        v_schema
+      ) using v_assignment_id, p_start_by, p_finish_by, v_task_id;
       return v_task_id;
     end if;
-    raise exception 'A room-clean task is already assigned for this room and date.';
+    execute format(
+      'update %I.daily_tasks set start_by = $1, finish_by = $2 where id = $3',
+      v_schema
+    ) using p_start_by, p_finish_by, v_task_id;
+    return v_task_id;
   end if;
 
   execute format(

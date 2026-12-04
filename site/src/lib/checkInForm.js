@@ -8,7 +8,7 @@ function toLocalDateTimeValue(date) {
   return localDate.toISOString().slice(0, 16)
 }
 
-export function createCheckInForm() {
+export function createCheckInForm({ checkInConfirmedBy = '' } = {}) {
   const checkIn = new Date()
   const checkOut = new Date(checkIn)
   checkOut.setDate(checkOut.getDate() + 1)
@@ -25,8 +25,10 @@ export function createCheckInForm() {
     checkInAt: toLocalDateTimeValue(checkIn),
     checkOutAt: toLocalDateTimeValue(checkOut),
     amount: '',
-    paymentStatus: 'pending',
+    paymentMethod: '',
+    checkInConfirmedBy,
     termsAccepted: false,
+    additionalTerms: '',
     extraGuests: [],
   }
 }
@@ -58,6 +60,9 @@ export function validateCheckInForm(form, { hasBill, hasSignature }) {
     errors.emergencyContact = 'Emergency contact must be at most 150 characters.'
   }
   if (form.carReg.trim().length > 32) errors.carReg = 'Vehicle registration must be at most 32 characters.'
+  if (form.additionalTerms.trim().length > 1000) {
+    errors.additionalTerms = 'Additional terms must be at most 1000 characters.'
+  }
   if (form.visitReason && !['business', 'holiday', 'other'].includes(form.visitReason)) {
     errors.visitReason = 'Select a valid reason for the visit.'
   }
@@ -79,8 +84,11 @@ export function validateCheckInForm(form, { hasBill, hasSignature }) {
   else if (!AMOUNT_PATTERN.test(amount) || !Number.isFinite(Number(amount))) {
     errors.amount = 'Enter a non-negative amount with up to two decimal places.'
   }
-  if (!['paid', 'partial', 'pending'].includes(form.paymentStatus)) {
-    errors.paymentStatus = 'Select a valid payment status.'
+  if (!['cash', 'online_payment', 'card_payment', 'bank_transfer', 'other'].includes(form.paymentMethod)) {
+    errors.paymentMethod = 'Select a valid payment method.'
+  }
+  if (!form.checkInConfirmedBy) {
+    errors.checkInConfirmedBy = 'Select who confirmed this check-in.'
   }
   if (form.termsAccepted !== true) errors.termsAccepted = 'Guest agreement is required.'
   if (!hasSignature) errors.signature = 'Customer signature is required.'
@@ -122,7 +130,7 @@ export function buildCheckInPayload(form, {
     roomId,
     guestName: form.guestName.trim(),
     idNumber: form.idNumber.trim().toUpperCase(),
-    phone: form.phone.trim(),
+    phone: form.phone.trim().startsWith('0') ? `+94${form.phone.trim().slice(1)}` : form.phone.trim(),
     address: form.address.trim(),
     emergencyContact: form.emergencyContact.trim(),
     carReg: form.carReg.trim(),
@@ -131,8 +139,10 @@ export function buildCheckInPayload(form, {
     checkOutAt: form.checkOutAt,
     amount: form.amount.trim(),
     currency: 'LKR',
-    paymentStatus: form.paymentStatus,
+    paymentMethod: form.paymentMethod,
+    checkInConfirmedBy: form.checkInConfirmedBy,
     termsAccepted: form.termsAccepted,
+    additionalTerms: form.additionalTerms.trim(),
     termsVersion: 'guest-registration-v1',
     billMediaId,
     idMediaId: idMediaId || null,

@@ -4,12 +4,13 @@ import { supabase } from '../lib/supabase'
 import { useDataRefresh } from '../contexts/DataRefreshContext'
 import { usePagination } from '../hooks/usePagination'
 import CleanerMediaPreview from '../components/ui/CleanerMediaPreview'
+import DateInput from '../components/ui/DateInput'
 import EmptyState from '../components/ui/EmptyState'
 import LoadMoreButton from '../components/ui/LoadMoreButton'
 import PageHeader from '../components/ui/PageHeader'
 import StatusBadge from '../components/ui/StatusBadge'
 import { downloadBookingsWorkbook } from '../lib/excel'
-import { formatDateTime, friendlyError } from '../lib/format'
+import { formatDateTime, formatPayment, friendlyError } from '../lib/format'
 
 const PAGE_SIZE = 200
 const DISPLAY_PAGE_SIZE = 12
@@ -127,11 +128,11 @@ function BookingCard({ booking, namesById, mediaById }) {
           </div>
           <div>
             <span>Telephone</span>
-            <strong>{booking.phone || 'Not recorded'}</strong>
+            <strong>{booking.phone ? (booking.phone.startsWith('0') ? `+94${booking.phone.slice(1)}` : booking.phone) : 'Not recorded'}</strong>
           </div>
           <div>
             <span>Emergency contact</span>
-            <strong>{booking.emergency_contact || 'Not recorded'}</strong>
+            <strong>{booking.emergency_contact ? (booking.emergency_contact.startsWith('0') ? `+94${booking.emergency_contact.slice(1)}` : booking.emergency_contact) : 'Not recorded'}</strong>
           </div>
           <div className="booking-detail-wide">
             <span>Address</span>
@@ -162,8 +163,8 @@ function BookingCard({ booking, namesById, mediaById }) {
             <strong>{money(booking.amount, booking.currency)}</strong>
           </div>
           <div>
-            <span>Payment status</span>
-            <strong>{booking.payment_status || 'Not recorded'}</strong>
+            <span>Payment</span>
+            <strong>{formatPayment(booking.payment_status)}</strong>
           </div>
           <div>
             <span>Checked in by</span>
@@ -412,15 +413,14 @@ export default function BookingsPage() {
         </label>
         <label>
           <span>From</span>
-          <input
-            type="date"
+          <DateInput
             value={fromDate}
-            onChange={(event) => setFromDate(event.target.value)}
+            onChange={setFromDate}
           />
         </label>
         <label>
           <span>To</span>
-          <input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} />
+          <DateInput value={toDate} onChange={setToDate} />
         </label>
         <label>
           <span>Status</span>

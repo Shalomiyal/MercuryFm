@@ -216,9 +216,13 @@ begin
       amount numeric(12,2) not null check (amount >= 0),
       currency text not null default 'LKR',
       payment_status text not null default 'pending'
-        check (payment_status in ('paid', 'partial', 'pending')),
+        check (payment_status in (
+          'paid', 'partial', 'pending', 'cash', 'online_payment',
+          'card_payment', 'bank_transfer', 'other'
+        )),
       terms_accepted boolean not null check (terms_accepted),
       terms_version text not null,
+      additional_terms text,
       bill_media_id uuid not null references %1$I.media(id),
       id_media_id uuid references %1$I.media(id),
       signature_media_id uuid not null references %1$I.media(id),
@@ -226,6 +230,7 @@ begin
       check_out_media_id uuid references %1$I.media(id) on delete set null,
       checked_out_by uuid references public.profiles(id) on delete set null,
       created_by uuid references public.profiles(id) on delete set null,
+      check_in_confirmed_by uuid references public.profiles(id) on delete set null,
       created_at timestamptz not null default now(),
       check (check_out_at > check_in_at),
       check (checked_out_at is null or checked_out_at >= check_in_at)

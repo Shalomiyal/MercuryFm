@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
+  formatDate,
   formatDateTime,
+  formatPayment,
   formatRelative,
   formatTime,
   friendlyError,
+  parseDateInput,
 } from '../src/lib/format'
 
 describe('friendlyError', () => {
@@ -29,10 +32,30 @@ describe('friendlyError', () => {
 })
 
 describe('date and time formatting', () => {
+  it('formats date-only values as DD/MM/YYYY without shifting ISO dates', () => {
+    expect(formatDate('2026-12-04')).toBe('04/12/2026')
+    expect(formatDate('invalid')).toBe('Not set')
+  })
+
+  it('parses valid DD/MM/YYYY inputs and rejects impossible dates', () => {
+    expect(parseDateInput('04/12/2026')).toBe('2026-12-04')
+    expect(parseDateInput('31/02/2026')).toBe('')
+  })
+
   it('uses 12-hour time with an AM/PM marker', () => {
     const date = new Date(2026, 0, 2, 15, 4)
+    expect(formatDateTime(date)).toMatch(/^02\/01\/2026/)
     expect(formatDateTime(date)).toMatch(/3:04 PM/)
     expect(formatTime(date)).toMatch(/3:04 PM/)
+  })
+
+  describe('payment formatting', () => {
+    it('formats new payment methods and legacy payment statuses', () => {
+      expect(formatPayment('online_payment')).toBe('Online payment')
+      expect(formatPayment('bank_transfer')).toBe('Bank transfer')
+      expect(formatPayment('paid')).toBe('Paid')
+      expect(formatPayment(null)).toBe('Not recorded')
+    })
   })
 
   it('handles missing and invalid values without throwing', () => {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
@@ -6,16 +6,47 @@ import { supabase } from '../lib/supabase'
 import BrandLogo from '../components/ui/BrandLogo'
 import PasswordInput from '../components/ui/PasswordInput'
 
+const SAVED_ORGANIZATION_PREFIX = 'mercuryfm:saved-organization:'
+
+function savedOrganizationKey(email) {
+  return `${SAVED_ORGANIZATION_PREFIX}${encodeURIComponent(email.trim().toLowerCase())}`
+}
+
+function readSavedOrganization(email) {
+  if (!email.trim()) return ''
+  try {
+    return window.localStorage.getItem(savedOrganizationKey(email)) || ''
+  } catch (storageError) {
+    console.warn('Could not read the saved organization ID:', storageError)
+    return ''
+  }
+}
+
 export default function LoginPage() {
   const { session, profile, loading, signIn, signOut } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const [organizationId, setOrganizationId] = useState('')
   const [email, setEmail] = useState('')
+  const [rememberOrganization, setRememberOrganization] = useState(false)
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [successMessage] = useState(location.state?.message || '')
   const [submitting, setSubmitting] = useState(false)
+  const restoredOrganization = useRef(false)
+
+  useEffect(() => {
+    const autofilledEmail = document.getElementById('email')?.value || ''
+    if (autofilledEmail) {
+      setEmail(autofilledEmail)
+      const savedOrganization = readSavedOrganization(autofilledEmail)
+      if (savedOrganization) {
+        setOrganizationId(savedOrganization)
+        setRememberOrganization(true)
+        restoredOrganization.current = true
+      }
+    }
+  }, [])
 
   useEffect(() => {
     if (!loading && session && profile) {
@@ -39,6 +70,31 @@ export default function LoginPage() {
     }
   }, [loading, session, profile, navigate, location.state])
 
+  function updateEmail(value) {
+    setEmail(value)
+    const savedOrganization = readSavedOrganization(value)
+    if (savedOrganization) {
+      setOrganizationId(savedOrganization)
+      setRememberOrganization(true)
+      restoredOrganization.current = true
+    } else if (restoredOrganization.current) {
+      setOrganizationId('')
+      setRememberOrganization(false)
+      restoredOrganization.current = false
+    }
+  }
+
+  function updateRememberOrganization(checked) {
+    setRememberOrganization(checked)
+    if (!checked && email.trim()) {
+      try {
+        window.localStorage.removeItem(savedOrganizationKey(email))
+      } catch (storageError) {
+        console.warn('Could not remove the saved organization ID:', storageError)
+      }
+    }
+  }
+
   async function submit(event) {
     event.preventDefault()
     setError('')
@@ -50,6 +106,15 @@ export default function LoginPage() {
     if (!/^[a-z0-9_]{2,30}$/.test(slug)) {
       setError('Invalid organization, email or password.')
       return
+    }
+    if (rememberOrganization) {
+      try {
+        window.localStorage.setItem(savedOrganizationKey(email), slug)
+      } catch (storageError) {
+        console.warn('Could not save the organization ID on this device:', storageError)
+        setError('Could not save the organization ID on this device. Uncheck the option to continue without saving it.')
+        return
+      }
     }
     setSubmitting(true)
     const { error: signInError } = await signIn(email.trim(), password)
@@ -129,11 +194,13 @@ export default function LoginPage() {
           <label htmlFor="organization-id">Organization ID</label>
           <input
             id="organization-id"
+            name="organizationId"
             type="text"
             value={organizationId}
-            onChange={(event) =>
+            onChange={(event) => {
+              restoredOrganization.current = false
               setOrganizationId(event.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_'))
-            }
+            }}
             placeholder="Organization slug"
             autoComplete="organization"
             required
@@ -144,19 +211,30 @@ export default function LoginPage() {
           <label htmlFor="email">Email</label>
           <input
             id="email"
+            name="username"
             type="email"
             value={email}
-            onChange={(event) => setEmail(event.target.value)}
+            onChange={(event) => updateEmail(event.target.value)}
             placeholder="name@company.com"
-            autoComplete="email"
+            autoComplete="username"
             required
             aria-required="true"
             aria-invalid={error ? 'true' : undefined}
             aria-describedby={error ? 'login-error' : undefined}
           />
+          <label className="remember-organization" htmlFor="remember-organization">
+            <input
+              id="remember-organization"
+              type="checkbox"
+              checked={rememberOrganization}
+              onChange={(event) => updateRememberOrganization(event.target.checked)}
+            />
+            Remember organization ID on this device
+          </label>
           <PasswordInput
             id="password"
             label="Password"
+            name="password"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             placeholder="Enter your password"

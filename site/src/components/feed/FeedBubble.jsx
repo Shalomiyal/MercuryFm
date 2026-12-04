@@ -2,6 +2,7 @@
 import { memo, useMemo, useState } from 'react'
 import MediaGrid from './MediaGrid'
 import MediaLightbox from './MediaLightbox'
+import { formatDateTime } from '../../lib/format'
 
 const CLEANER_COLORS = [
   '#16a34a', '#7c3aed', '#0369a1', '#b45309', '#be123c',
@@ -23,14 +24,6 @@ function initials(name = '') {
 }
 
 const TIME_FMT = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
-const DATETIME_FMT = new Intl.DateTimeFormat('en-GB', {
-  day: 'numeric',
-  month: 'short',
-  year: 'numeric',
-  hour: 'numeric',
-  minute: '2-digit',
-  hour12: true,
-})
 
 function FeedBubble({ post, posts: groupedPosts, isUnread = false, onMarkRead }) {
   const mediaPosts = groupedPosts && groupedPosts.length > 0 ? groupedPosts : [post]
@@ -48,7 +41,7 @@ function FeedBubble({ post, posts: groupedPosts, isUnread = false, onMarkRead })
 
   const datetimeLabel = useMemo(() => {
     if (!latest.created_at) return ''
-    return DATETIME_FMT.format(new Date(latest.created_at))
+    return formatDateTime(latest.created_at)
   }, [latest.created_at])
 
   function openLightbox(items, index) {

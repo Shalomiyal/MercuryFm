@@ -1,10 +1,6 @@
 // feedUtils.js — pure helpers for date formatting, grouping, and system events
 
-const DATE_FMT = new Intl.DateTimeFormat('en-GB', {
-  day: 'numeric',
-  month: 'short',
-  year: 'numeric',
-})
+import { formatDate } from '../../lib/format'
 
 const TIME_FMT = new Intl.DateTimeFormat('en-US', {
   hour: 'numeric',
@@ -58,7 +54,7 @@ export function formatDividerLabel(isoDate, todayStr, yesterdayStr) {
   const yesterday = yesterdayStr || new Date(Date.now() - 86400_000).toISOString().slice(0, 10)
   if (isoDate === today) return 'Today'
   if (isoDate === yesterday) return 'Yesterday'
-  return DATE_FMT.format(new Date(`${isoDate}T12:00:00`))
+  return formatDate(isoDate)
 }
 
 export function formatDuration(seconds) {

@@ -26,10 +26,10 @@ function greetingForHour() {
 }
 
 function formatReadableToday() {
-  return new Intl.DateTimeFormat('en-US', {
+  return new Intl.DateTimeFormat('en-GB', {
     weekday: 'long',
-    month: 'long',
-    day: 'numeric',
+    day: '2-digit',
+    month: '2-digit',
     year: 'numeric',
   }).format(new Date())
 }

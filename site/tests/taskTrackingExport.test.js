@@ -70,6 +70,7 @@ describe('task tracking workbook export', () => {
     expect(sheet.getCell('C2').value).toBe('Clean room')
     expect(sheet.getCell('D2').value).toBe('Completed')
     expect(sheet.getCell('E2').value).toBe('Front desk')
+    expect(sheet.getCell('F2').value).toBe('02/12/2026')
     expect(sheet.getCell('K2').value).toBeInstanceOf(Date)
     expect(sheet.getCell('M2').value).toBe('Available')
     expect(sheet.getCell('N2').value).toBe('Not available')

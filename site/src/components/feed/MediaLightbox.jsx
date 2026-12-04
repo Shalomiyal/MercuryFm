@@ -1,14 +1,11 @@
 // MediaLightbox.jsx — full-screen media preview with focus trap, keyboard nav, download, zoom
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useMediaBlobUrl } from './useMediaBlobUrl'
-
-const TIME_FMT = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
-const DATE_FMT = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+import { formatDateTime } from '../../lib/format'
 
 function formatTs(iso) {
   if (!iso) return ''
-  const d = new Date(iso)
-  return `${DATE_FMT.format(d)} · ${TIME_FMT.format(d)}`
+  return formatDateTime(iso)
 }
 
 export default function MediaLightbox({ posts, initialIndex, onClose }) {

@@ -1,11 +1,31 @@
-const DATE_TIME_FORMAT = new Intl.DateTimeFormat('en-US', {
+const DATE_FORMAT = new Intl.DateTimeFormat('en-GB', {
+  day: '2-digit',
+  month: '2-digit',
   year: 'numeric',
-  month: 'short',
-  day: 'numeric',
-  hour: 'numeric',
-  minute: '2-digit',
-  hour12: true,
 })
+
+function parseDate(value) {
+  if (!value) return null
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value
+
+  const dateOnly = String(value).match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (dateOnly) {
+    const [, yearText, monthText, dayText] = dateOnly
+    const year = Number(yearText)
+    const month = Number(monthText)
+    const day = Number(dayText)
+    const date = new Date(0)
+    date.setFullYear(year, month - 1, day)
+    date.setHours(0, 0, 0, 0)
+    if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
+      return null
+    }
+    return date
+  }
+
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? null : date
+}
 
 const TIME_FORMAT = new Intl.DateTimeFormat('en-US', {
   hour: 'numeric',
@@ -13,17 +33,55 @@ const TIME_FORMAT = new Intl.DateTimeFormat('en-US', {
   hour12: true,
 })
 
+const PAYMENT_LABELS = {
+  cash: 'Cash',
+  online_payment: 'Online payment',
+  card_payment: 'Card payment',
+  bank_transfer: 'Bank transfer',
+  other: 'Other',
+  paid: 'Paid',
+  partial: 'Partial',
+  pending: 'Pending',
+}
+
+export function formatPayment(value) {
+  if (!value) return 'Not recorded'
+  return PAYMENT_LABELS[value] || value.replace(/_/g, ' ')
+}
+
+export function formatDate(value) {
+  const date = parseDate(value)
+  return date ? DATE_FORMAT.format(date) : 'Not set'
+}
+
+export function parseDateInput(value) {
+  const match = String(value || '')
+    .trim()
+    .match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/)
+  if (!match) return ''
+
+  const day = Number(match[1])
+  const month = Number(match[2])
+  const year = Number(match[3])
+  const date = new Date(0)
+  date.setFullYear(year, month - 1, day)
+  date.setHours(0, 0, 0, 0)
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
+    return ''
+  }
+
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+}
+
 export function formatDateTime(value) {
-  if (!value) return 'Not set'
-  const date = value instanceof Date ? value : new Date(value)
-  if (Number.isNaN(date.getTime())) return 'Not set'
-  return DATE_TIME_FORMAT.format(date)
+  const date = parseDate(value)
+  if (!date) return 'Not set'
+  return `${DATE_FORMAT.format(date)} · ${TIME_FORMAT.format(date)}`
 }
 
 export function formatTime(value) {
-  if (!value) return 'Not set'
-  const date = value instanceof Date ? value : new Date(value)
-  if (Number.isNaN(date.getTime())) return 'Not set'
+  const date = parseDate(value)
+  if (!date) return 'Not set'
   return TIME_FORMAT.format(date)
 }
 

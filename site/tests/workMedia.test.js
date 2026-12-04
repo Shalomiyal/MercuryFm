@@ -68,7 +68,7 @@ describe('feedUtils', () => {
   it('formats Today, Yesterday, and older date dividers', () => {
     expect(formatDividerLabel('2026-11-25', '2026-11-25', '2026-11-24')).toBe('Today')
     expect(formatDividerLabel('2026-11-24', '2026-11-25', '2026-11-24')).toBe('Yesterday')
-    expect(formatDividerLabel('2026-11-20', '2026-11-25', '2026-11-24')).toContain('20 Nov 2026')
+    expect(formatDividerLabel('2026-11-20', '2026-11-25', '2026-11-24')).toBe('20/11/2026')
   })
 
   it('formats video duration in m:ss', () => {

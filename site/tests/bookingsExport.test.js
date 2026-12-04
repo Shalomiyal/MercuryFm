@@ -44,7 +44,7 @@ describe('booking workbook export', () => {
           checked_out_by: 'staff-1',
           amount: '12500.00',
           currency: 'LKR',
-          payment_status: 'paid',
+          payment_status: 'online_payment',
           terms_accepted: true,
           terms_version: '2026-01',
           created_by: 'staff-1',
@@ -64,6 +64,8 @@ describe('booking workbook export', () => {
     expect(sheet.getCell('A2').value).toBe('MFM-20261202-0001')
     expect(sheet.getCell('L2').value).toBe('Additional guest (987654321V)')
     expect(sheet.getCell('O2').value).toBeInstanceOf(Date)
+    expect(sheet.getCell('O2').numFmt).toBe('dd/mm/yyyy hh:mm')
+    expect(sheet.getCell('R2').value).toBe('Online payment')
     expect(sheet.getCell('V2').value).toBe('Front desk')
     expect(link.click).toHaveBeenCalledOnce()
   })

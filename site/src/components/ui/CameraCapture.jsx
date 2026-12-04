@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { formatDate } from '../../lib/format'
 
 function pickRecorderMimeType() {
   if (typeof MediaRecorder === 'undefined') return ''
@@ -20,11 +21,7 @@ function formatClock(seconds) {
 }
 
 function formatDateTimeStamp(date = new Date()) {
-  const datePart = new Intl.DateTimeFormat('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  }).format(date)
+  const datePart = formatDate(date)
   const timePart = new Intl.DateTimeFormat('en-US', {
     hour: '2-digit',
     minute: '2-digit',

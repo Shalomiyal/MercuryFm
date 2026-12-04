@@ -3,12 +3,13 @@ import { db } from '../lib/db'
 import { useDataRefresh } from '../contexts/DataRefreshContext'
 import { usePagination } from '../hooks/usePagination'
 import CleanerMediaPreview from '../components/ui/CleanerMediaPreview'
+import DateInput from '../components/ui/DateInput'
 import LoadMoreButton from '../components/ui/LoadMoreButton'
 import PageHeader from '../components/ui/PageHeader'
 import StatCard from '../components/ui/StatCard'
 import StatusBadge from '../components/ui/StatusBadge'
 import { downloadTaskTrackingWorkbook } from '../lib/excel'
-import { formatDateTime, friendlyError } from '../lib/format'
+import { formatDate, formatDateTime, friendlyError } from '../lib/format'
 import { filterTasksBySearch } from '../lib/taskTracking'
 
 const TASKS_PAGE_SIZE = 250
@@ -250,20 +251,18 @@ export default function TaskTrackingPage() {
             </label>
             <label>
               From
-              <input
-                type="date"
+              <DateInput
                 aria-label="Filter from date"
                 value={fromDate}
-                onChange={(event) => setFromDate(event.target.value)}
+                onChange={setFromDate}
               />
             </label>
             <label>
               To
-              <input
-                type="date"
+              <DateInput
                 aria-label="Filter to date"
                 value={toDate}
-                onChange={(event) => setToDate(event.target.value)}
+                onChange={setToDate}
               />
             </label>
             <label>
@@ -357,7 +356,7 @@ export default function TaskTrackingPage() {
 
                   <div className="task-tracking-detail-grid">
                     <div><span>Staff</span><strong>{task.staffName}</strong></div>
-                    <div><span>Work date</span><strong>{task.workDate || 'Not set'}</strong></div>
+                    <div><span>Work date</span><strong>{formatDate(task.workDate)}</strong></div>
                     <div><span>Branch</span><strong>{task.branch || 'No branch assigned'}</strong></div>
                     <div><span>Room</span><strong>{task.room || 'No room assigned'}</strong></div>
                   </div>

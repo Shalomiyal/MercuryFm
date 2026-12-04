@@ -1,4 +1,6 @@
 // ExcelJS is large, so load it only when an Excel action is used.
+import { formatDate, formatPayment } from './format'
+
 async function getExcelJS() {
   const module = await import('exceljs')
   return module.default || module
@@ -248,7 +250,7 @@ export async function downloadBookingsWorkbook(bookings, namesById = new Map()) 
     { header: 'Actual Checkout', key: 'actualCheckout', width: 22 },
     { header: 'Amount', key: 'amount', width: 16 },
     { header: 'Currency', key: 'currency', width: 12 },
-    { header: 'Payment Status', key: 'paymentStatus', width: 16 },
+    { header: 'Payment', key: 'payment', width: 16 },
     { header: 'Terms Accepted', key: 'termsAccepted', width: 16 },
     { header: 'Terms Version', key: 'termsVersion', width: 18 },
     { header: 'Checked In By', key: 'checkedInBy', width: 22 },
@@ -282,7 +284,7 @@ export async function downloadBookingsWorkbook(bookings, namesById = new Map()) 
       actualCheckout: excelDate(booking.checked_out_at),
       amount: Number(booking.amount) || 0,
       currency: booking.currency || 'LKR',
-      paymentStatus: booking.payment_status || '',
+      payment: formatPayment(booking.payment_status),
       termsAccepted: booking.terms_accepted ? 'Yes' : 'No',
       termsVersion: booking.terms_version || '',
       checkedInBy: namesById.get(String(booking.created_by)) || '',
@@ -311,7 +313,7 @@ export async function downloadBookingsWorkbook(bookings, namesById = new Map()) 
 
   for (const row of sheet.getRows(2, bookings.length) || []) {
     for (const column of ['plannedCheckIn', 'plannedCheckout', 'actualCheckout']) {
-      row.getCell(column).numFmt = 'dd mmm yyyy hh:mm'
+      row.getCell(column).numFmt = 'dd/mm/yyyy hh:mm'
     }
     row.getCell('amount').numFmt = '"LKR" #,##0.00'
     row.alignment = { vertical: 'top', wrapText: true }
@@ -365,7 +367,7 @@ export async function downloadTaskTrackingWorkbook(tasks) {
       taskName: task.task_name || '',
       status,
       staffName: task.staffName || '',
-      workDate: task.workDate || '',
+      workDate: task.workDate ? formatDate(task.workDate) : '',
       branch: task.branch || '',
       room: task.room || '',
       scheduledStart: task.start_by || '',
@@ -399,8 +401,9 @@ export async function downloadTaskTrackingWorkbook(tasks) {
   }
 
   for (const row of sheet.getRows(2, tasks.length) || []) {
-    row.getCell('startedAt').numFmt = 'dd mmm yyyy hh:mm'
-    row.getCell('finishedAt').numFmt = 'dd mmm yyyy hh:mm'
+    row.getCell('workDate').numFmt = '@'
+    row.getCell('startedAt').numFmt = 'dd/mm/yyyy hh:mm'
+    row.getCell('finishedAt').numFmt = 'dd/mm/yyyy hh:mm'
     row.alignment = { vertical: 'top', wrapText: true }
   }
 

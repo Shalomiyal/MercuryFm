@@ -58,7 +58,7 @@ export function ConfirmProvider({ children }) {
               </button>
               <button
                 type="button"
-                className={request.tone === 'danger' ? 'danger-button' : 'primary-button'}
+                className={request.tone === 'danger' ? 'primary-button danger-button' : 'primary-button'}
                 onClick={() => finish(true)}
                 autoFocus
               >

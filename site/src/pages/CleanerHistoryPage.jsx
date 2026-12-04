@@ -4,6 +4,7 @@ import { db } from '../lib/db'
 import { useDataRefresh } from '../contexts/DataRefreshContext'
 import { usePagination } from '../hooks/usePagination'
 import CleanerMediaPreview from '../components/ui/CleanerMediaPreview'
+import DateInput from '../components/ui/DateInput'
 import LoadMoreButton from '../components/ui/LoadMoreButton'
 import PageHeader from '../components/ui/PageHeader'
 import StatusBadge from '../components/ui/StatusBadge'
@@ -85,7 +86,7 @@ export default function CleanerHistoryPage() {
             </label>
             <label className="branch-filter">
               <span>Date</span>
-              <input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
+              <DateInput value={date} onChange={setDate} />
             </label>
           </>
         }

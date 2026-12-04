@@ -5,11 +5,13 @@ import { supabase } from '../lib/supabase'
 import { useDataRefresh } from '../contexts/DataRefreshContext'
 import { useConfirm } from '../components/ui/ConfirmProvider'
 import DataTable from '../components/ui/DataTable'
+import DateInput from '../components/ui/DateInput'
 import PageHeader from '../components/ui/PageHeader'
 import StatusBadge from '../components/ui/StatusBadge'
 import TaskDetailsDrawer from '../components/ui/TaskDetailsDrawer'
 import TimeField from '../components/ui/TimeField'
 import TemplatesManager from '../components/tasks/TemplatesManager'
+import { formatDate } from '../lib/format'
 
 function today() {
   return new Date().toISOString().slice(0, 10)
@@ -33,7 +35,14 @@ function sortTasks(tasks = []) {
 }
 
 function emptyDraft() {
-  return { task_name: '', start_by: '', finish_by: '', fields: [] }
+  return {
+    task_name: '',
+    start_by: '',
+    finish_by: '',
+    branch_id: '',
+    room_id: '',
+    fields: [],
+  }
 }
 
 export default function DailyTasksPage() {
@@ -43,17 +52,23 @@ export default function DailyTasksPage() {
   const confirm = useConfirm()
   const [assignments, setAssignments] = useState([])
   const [templates, setTemplates] = useState([])
+  const [branches, setBranches] = useState([])
+  const [rooms, setRooms] = useState([])
   const [cleaners, setCleaners] = useState([])
   const [tasks, setTasks] = useState([])
   const [selectedAssignment, setSelectedAssignment] = useState(null)
   const [workDate, setWorkDate] = useState(today())
   const [finishDate, setFinishDate] = useState(today())
+  const [workDateValid, setWorkDateValid] = useState(true)
+  const [finishDateValid, setFinishDateValid] = useState(true)
   const [templateId, setTemplateId] = useState('')
   const [cleanerId, setCleanerId] = useState('')
   const [assignmentSearch, setAssignmentSearch] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [locationLookupError, setLocationLookupError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [removingAssignmentId, setRemovingAssignmentId] = useState(null)
   const cleanerById = useMemo(
     () => Object.fromEntries((cleaners || []).map((c) => [c.id, c.full_name])),
     [cleaners],
@@ -88,7 +103,7 @@ export default function DailyTasksPage() {
       setLoading(false)
       return
     }
-    const [templateResult, cleanerResult, assignmentResult] = await Promise.all([
+    const [templateResult, cleanerResult, assignmentResult, branchResult, roomResult] = await Promise.all([
       orgDb.from('task_templates').select('id, name').order('name'),
       orgDb.from('members').select('id, full_name').eq('role', 'cleaner').eq('is_active', true).order('full_name'),
       workDate
@@ -98,7 +113,13 @@ export default function DailyTasksPage() {
             .eq('work_date', workDate)
             .order('id')
         : Promise.resolve({ data: [], error: null }),
+      orgDb.from('branches').select('branch_id').order('branch_id'),
+      orgDb.from('rooms').select('room_id, branch_id').order('branch_id').order('room_id'),
     ])
+    const locationErrors = [branchResult.error, roomResult.error].filter(Boolean)
+    setLocationLookupError(locationErrors.map((lookupError) => lookupError.message).join('; '))
+    setBranches(branchResult.error ? [] : branchResult.data || [])
+    setRooms(roomResult.error ? [] : roomResult.data || [])
     if (templateResult.error || cleanerResult.error || assignmentResult.error) {
       setError(
         templateResult.error?.message ||
@@ -195,7 +216,11 @@ export default function DailyTasksPage() {
   async function assignTemplate(event) {
     event.preventDefault()
     setFormError('')
-    if (!workDate || !templateId || !cleanerId) {
+    if (!workDateValid || !finishDateValid) {
+      setFormError('Enter valid dates in DD/MM/YYYY format.')
+      return
+    }
+    if (!workDate || !finishDate || !templateId || !cleanerId) {
       setFormError('Choose a date, template, and cleaner.')
       return
     }
@@ -317,7 +342,12 @@ export default function DailyTasksPage() {
     setFormError('')
     setTaskDraft(
       task
-        ? { ...task, fields: sortFields(task.fields).map((field) => ({ ...field })) }
+        ? {
+            ...task,
+            branch_id: task.branch_id || task.branch || '',
+            room_id: task.room_id || task.room || '',
+            fields: sortFields(task.fields).map((field) => ({ ...field })),
+          }
         : emptyDraft(),
     )
   }
@@ -372,8 +402,29 @@ export default function DailyTasksPage() {
       setFormError('Task name and finish time are required.')
       return
     }
-    if (schemaReady && taskDraft.start_by && taskDraft.start_by > taskDraft.finish_by) {
+    const isOvernightRoomClean =
+      taskDraft.task_name === 'Room clean' &&
+      taskDraft.room_id &&
+      taskDraft.start_by &&
+      taskDraft.finish_by &&
+      taskDraft.start_by > taskDraft.finish_by
+    if (
+      schemaReady &&
+      taskDraft.start_by &&
+      taskDraft.start_by > taskDraft.finish_by &&
+      !isOvernightRoomClean
+    ) {
       setFormError('Start time cannot be after finish time.')
+      return
+    }
+    if (
+      taskDraft.branch_id &&
+      taskDraft.room_id &&
+      !rooms.some((room) =>
+        room.room_id === taskDraft.room_id && room.branch_id === taskDraft.branch_id,
+      )
+    ) {
+      setFormError('Choose a room that belongs to the selected branch.')
       return
     }
     if (schemaReady) {
@@ -401,6 +452,8 @@ export default function DailyTasksPage() {
     const payload = {
       task_name: taskDraft.task_name.trim(),
       finish_by: taskDraft.finish_by,
+      branch_id: taskDraft.branch_id || null,
+      room_id: taskDraft.room_id || null,
       ...(schemaReady ? { start_by: taskDraft.start_by || null } : {}),
     }
 
@@ -439,6 +492,41 @@ export default function DailyTasksPage() {
     const { error: deleteError } = await orgDb.from('daily_tasks').delete().eq('id', task.id)
     if (deleteError) setError(deleteError.message)
     else await openTasks(selectedAssignment)
+  }
+
+  async function removeAssignment(assignment) {
+    const cleanerName = cleanerById[assignment.cleaner_id] || 'this cleaner'
+    const templateName = templateById[String(assignment.template_id)] || 'Daily assignment'
+    const accepted = await confirm(
+      `Remove "${templateName}" from ${cleanerName} on ${formatDate(assignment.work_date)}? This permanently removes its daily tasks and recorded task progress. The reusable template will remain available.`,
+      {
+        title: 'Remove assignment',
+        confirmLabel: 'Remove assignment',
+      },
+    )
+    if (!accepted) return
+
+    setRemovingAssignmentId(assignment.id)
+    setError('')
+    try {
+      const orgDb = await db()
+      const { error: deleteError } = await orgDb
+        .from('daily_assignments')
+        .delete()
+        .eq('id', assignment.id)
+      if (deleteError) throw deleteError
+
+      setAssignments((current) => current.filter((item) => item.id !== assignment.id))
+      if (selectedAssignment?.id === assignment.id) {
+        setSelectedAssignment(null)
+        setTasks([])
+      }
+      await loadLookups()
+    } catch (removeError) {
+      setError(removeError?.message || 'Unable to remove assignment.')
+    } finally {
+      setRemovingAssignmentId(null)
+    }
   }
 
   function setView(nextView) {
@@ -507,12 +595,11 @@ export default function DailyTasksPage() {
             <div className="field-grid two">
               <label>
                 <span className="field-label">Start date</span>
-                <input
+                <DateInput
                   id="work-date"
-                  type="date"
                   value={workDate}
-                  onChange={(event) => {
-                    const val = event.target.value
+                  onValidityChange={setWorkDateValid}
+                  onChange={(val) => {
                     setWorkDate(val)
                     if (finishDate < val) setFinishDate(val)
                   }}
@@ -520,12 +607,12 @@ export default function DailyTasksPage() {
               </label>
               <label>
                 <span className="field-label">Finish date</span>
-                <input
+                <DateInput
                   id="finish-date"
-                  type="date"
                   value={finishDate}
                   min={workDate}
-                  onChange={(event) => setFinishDate(event.target.value)}
+                  onValidityChange={setFinishDateValid}
+                  onChange={setFinishDate}
                 />
               </label>
             </div>
@@ -616,7 +703,7 @@ export default function DailyTasksPage() {
             <>
               <div className="panel-heading">
                 <div>
-                  <p className="eyebrow">{workDate} · Step 3</p>
+                  <p className="eyebrow">{formatDate(workDate)} · Step 3</p>
                   <h3>{cleanerById[selectedAssignment.cleaner_id] || 'Cleaner'}</h3>
                   <p className="field-hint">{templateById[String(selectedAssignment.template_id)] || 'Daily assignment'}</p>
                 </div>
@@ -642,6 +729,14 @@ export default function DailyTasksPage() {
                   <span className="count-badge">
                     {tasks.length} {tasks.length === 1 ? 'task' : 'tasks'}
                   </span>
+                  <button
+                    type="button"
+                    className="primary-button danger-button"
+                    disabled={removingAssignmentId === selectedAssignment.id}
+                    onClick={() => removeAssignment(selectedAssignment)}
+                  >
+                    {removingAssignmentId === selectedAssignment.id ? 'Removing...' : 'Remove assignment'}
+                  </button>
                   <button type="button" className="primary-button page-button" onClick={() => openTaskDraft()}>
                     Add task
                   </button>
@@ -693,7 +788,7 @@ export default function DailyTasksPage() {
                           >
                             Edit
                           </button>
-                          <button type="button" className="text-button danger" onClick={() => removeTask(task)}>Remove</button>
+<button type="button" className="text-button danger" disabled={task.isCompleted} title={task.isCompleted ? 'Completed by staff' : undefined} onClick={() => removeTask(task)}>Remove</button>
                         </div>
                       ),
                     },
@@ -735,7 +830,7 @@ export default function DailyTasksPage() {
                         >
                           Edit
                         </button>
-                        <button type="button" className="text-button danger" onClick={() => removeTask(task)}>Remove</button>
+                        <button type="button" className="text-button danger" disabled={task.isCompleted} title={task.isCompleted ? 'Completed by staff' : undefined} onClick={() => removeTask(task)}>Remove</button>
                       </div>
                     </article>
                   ))}
@@ -792,38 +887,61 @@ export default function DailyTasksPage() {
                 </label>
               </div>
 
-              {(taskDraft.branch || taskDraft.room) && (
-                <div className="field-grid two" style={{ marginTop: 10 }}>
-                  {taskDraft.branch && (
-                    <div>
-                      <span className="field-label">Branch</span>
-                      <div style={{
-                        height: 40, display: 'flex', alignItems: 'center',
-                        padding: '0 12px', borderRadius: 10,
-                        border: '1.5px solid var(--color-border)',
-                        background: 'var(--color-surface-subtle)',
-                        fontSize: 13.5, color: 'var(--color-text-primary)',
-                      }}>
-                        {taskDraft.branch}
-                      </div>
-                    </div>
-                  )}
-                  {taskDraft.room && (
-                    <div>
-                      <span className="field-label">Room</span>
-                      <div style={{
-                        height: 40, display: 'flex', alignItems: 'center',
-                        padding: '0 12px', borderRadius: 10,
-                        border: '1.5px solid var(--color-border)',
-                        background: 'var(--color-surface-subtle)',
-                        fontSize: 13.5, color: 'var(--color-text-primary)',
-                      }}>
-                        {taskDraft.room}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
+              <div className="field-grid two" style={{ marginTop: 10 }}>
+                <label>
+                  <span className="field-label">Branch (optional)</span>
+                  <select
+                    value={taskDraft.branch_id}
+                    onChange={(event) => {
+                      const branchId = event.target.value
+                      setTaskDraft((current) => ({
+                        ...current,
+                        branch_id: branchId,
+                        room_id: branchId && current.room_id && !rooms.some(
+                          (room) => room.room_id === current.room_id && room.branch_id === branchId,
+                        )
+                          ? ''
+                          : current.room_id,
+                      }))
+                    }}
+                  >
+                    <option value="">— None —</option>
+                    {branches.map((branchItem) => (
+                      <option key={branchItem.branch_id} value={branchItem.branch_id}>
+                        {branchItem.branch_id}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  <span className="field-label">Room ID (optional)</span>
+                  <select
+                    value={taskDraft.room_id}
+                    onChange={(event) => setTaskDraft((current) => ({
+                      ...current,
+                      room_id: event.target.value,
+                    }))}
+                  >
+                    <option value="">— None —</option>
+                    {rooms
+                      .filter((room) =>
+                        !taskDraft.branch_id || room.branch_id === taskDraft.branch_id,
+                      )
+                      .map((room) => (
+                        <option key={room.room_id} value={room.room_id}>
+                          {room.room_id}{room.branch_id && !taskDraft.branch_id
+                            ? ` (${room.branch_id})`
+                            : ''}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                {locationLookupError && (
+                  <p className="field-error" role="alert" style={{ gridColumn: '1 / -1' }}>
+                    Branch and room options could not be loaded: {locationLookupError}
+                  </p>
+                )}
+              </div>
 
               {schemaReady && (
                 <div className="task-custom-fields">

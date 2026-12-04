@@ -14,6 +14,7 @@ import {
   uploadSignature,
 } from '../lib/media'
 import CameraCapture from '../components/ui/CameraCapture'
+import CountryCodeSelect from '../components/CountryCodeSelect'
 import DataTable from '../components/ui/DataTable'
 import EmptyState from '../components/ui/EmptyState'
 import LoadMoreButton from '../components/ui/LoadMoreButton'
@@ -29,12 +30,19 @@ import {
   validateCheckInForm,
 } from '../lib/checkInForm'
 
+function roomKey(branchId, roomId) {
+  return JSON.stringify([branchId, roomId])
+}
+
 export default function RoomStatusPage() {
   const { profile, schemaName } = useAuth()
   const { revision } = useDataRefresh()
   const { toast } = useToast()
   const [rooms, setRooms] = useState([])
   const [branches, setBranches] = useState([])
+  const [cleaners, setCleaners] = useState([])
+  const [roomCleaningWorkers, setRoomCleaningWorkers] = useState({})
+  const [roomTaskError, setRoomTaskError] = useState('')
   const [branch, setBranch] = useState('all')
   const [statusFilter, setStatusFilter] = useState('all')
   const [search, setSearch] = useState('')
@@ -42,6 +50,10 @@ export default function RoomStatusPage() {
   const [sortDir, setSortDir] = useState('asc')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [roomToAssign, setRoomToAssign] = useState(null)
+  const [assignCleanerId, setAssignCleanerId] = useState('')
+  const [assignSaving, setAssignSaving] = useState(false)
+  const [assignError, setAssignError] = useState('')
 
   // New action modal state
   const [actionRoom, setActionRoom] = useState(null)
@@ -53,6 +65,8 @@ export default function RoomStatusPage() {
   const [formError, setFormError] = useState('')
   const [checkInForm, setCheckInForm] = useState(createCheckInForm)
   const [checkInErrors, setCheckInErrors] = useState({})
+  const [checkInConfirmUsers, setCheckInConfirmUsers] = useState([])
+  const [checkInConfirmUsersLoading, setCheckInConfirmUsersLoading] = useState(false)
   const [signature, setSignature] = useState(null)
   const [signatureOpen, setSignatureOpen] = useState(false)
   const [retryPayload, setRetryPayload] = useState(null)
@@ -71,7 +85,7 @@ export default function RoomStatusPage() {
 
   function resetCheckInState() {
     if (signature?.previewUrl) URL.revokeObjectURL(signature.previewUrl)
-    setCheckInForm(createCheckInForm())
+    setCheckInForm(createCheckInForm({ checkInConfirmedBy: profile?.id || '' }))
     setCheckInErrors({})
     setSignature(null)
     setSignatureOpen(false)
@@ -94,21 +108,88 @@ export default function RoomStatusPage() {
       setLoading(false)
       return
     }
-    const [{ data: branchData, error: branchError }, { data: roomData, error: roomError }] =
-      await Promise.all([
-        orgDb.from('branches').select('branch_id').order('branch_id'),
-        orgDb
-          .from('rooms')
-          .select('room_id, branch_id, current_status, status_time, updated_at')
-          .order('room_id'),
-      ])
-    if (branchError || roomError) {
-      setError(friendlyError(branchError || roomError || new Error('Could not load rooms.')))
+    setRoomTaskError('')
+    const workDate = new Date().toISOString().slice(0, 10)
+    const [branchResult, roomResult, memberResult, assignmentResult] = await Promise.all([
+      orgDb.from('branches').select('branch_id').order('branch_id'),
+      orgDb
+        .from('rooms')
+        .select('room_id, branch_id, current_status, status_time, updated_at')
+        .order('room_id'),
+      orgDb.from('members').select('id, full_name, role, is_active'),
+      orgDb
+        .from('daily_assignments')
+        .select('id, cleaner_id')
+        .eq('work_date', workDate)
+        .order('id'),
+    ])
+    if (branchResult.error || roomResult.error) {
+      setError(friendlyError(branchResult.error || roomResult.error || new Error('Could not load rooms.')))
       setRooms([])
       setBranches([])
     } else {
-      setBranches(branchData || [])
-      setRooms(roomData || [])
+      setBranches(branchResult.data || [])
+      setRooms(roomResult.data || [])
+    }
+
+    if (memberResult.error || assignmentResult.error) {
+      setCleaners([])
+      setRoomCleaningWorkers({})
+      setRoomTaskError(friendlyError(memberResult.error || assignmentResult.error))
+    } else {
+      const members = memberResult.data || []
+      setCleaners(members.filter((member) => member.role === 'cleaner' && member.is_active))
+
+      const assignments = assignmentResult.data || []
+      const assignmentById = new Map(assignments.map((item) => [item.id, item]))
+      const assignmentIds = assignments.map((item) => item.id)
+      let taskResult = assignmentIds.length
+        ? await orgDb
+            .from('daily_tasks')
+            .select('id, assignment_id, task_name, branch_id, room_id, daily_task_field_values(field_name, field_value)')
+            .in('assignment_id', assignmentIds)
+            .order('id')
+        : { data: [], error: null }
+      if (
+        taskResult.error &&
+        String(taskResult.error.message || '').toLowerCase().includes('daily_task_field_values')
+      ) {
+        taskResult = await orgDb
+          .from('daily_tasks')
+          .select('id, assignment_id, task_name, branch_id, room_id')
+          .in('assignment_id', assignmentIds)
+          .order('id')
+      }
+
+      if (taskResult.error) {
+        setRoomCleaningWorkers({})
+        setRoomTaskError(friendlyError(taskResult.error))
+      } else {
+        const memberNameById = new Map(members.map((member) => [member.id, member.full_name]))
+        const workersByRoom = {}
+        for (const task of taskResult.data || []) {
+          const taskFields = task.daily_task_field_values || []
+          const branchId = task.branch_id ||
+            taskFields.find((field) => field.field_name === '__branch__')?.field_value
+          const roomId = task.room_id ||
+            taskFields.find((field) => field.field_name === '__room__')?.field_value
+          if (
+            String(task.task_name || '').trim().toLowerCase() !== 'room clean' ||
+            !branchId ||
+            !roomId ||
+            workersByRoom[roomKey(branchId, roomId)]
+          ) {
+            continue
+          }
+          const assignment = assignmentById.get(task.assignment_id)
+          if (!assignment) continue
+          workersByRoom[roomKey(branchId, roomId)] = {
+            cleanerId: assignment.cleaner_id,
+            cleanerName: memberNameById.get(assignment.cleaner_id) || 'Assigned cleaner',
+          }
+        }
+        setRoomCleaningWorkers(workersByRoom)
+      }
     }
     setLoading(false)
   }, [])
@@ -116,6 +197,60 @@ export default function RoomStatusPage() {
   useEffect(() => {
     loadRooms()
   }, [loadRooms, revision])
+
+  useEffect(() => {
+    if (actionType !== 'check_in') return undefined
+
+    let cancelled = false
+    async function loadCheckInConfirmUsers() {
+      setCheckInConfirmUsersLoading(true)
+      setCheckInConfirmUsers(
+        profile?.id && profile.full_name
+          ? [{ id: profile.id, full_name: profile.full_name }]
+          : [],
+      )
+      try {
+        const orgDb = await db()
+        const [memberResult, orgAdminResult] = await Promise.all([
+          orgDb
+            .from('members')
+            .select('id, full_name')
+            .eq('is_active', true)
+            .order('full_name'),
+          supabase
+            .from('profiles')
+            .select('id, full_name')
+            .eq('org_id', profile?.org_id)
+            .eq('role', 'org_admin'),
+        ])
+        if (memberResult.error) throw memberResult.error
+        if (orgAdminResult.error) throw orgAdminResult.error
+
+        const usersById = new Map()
+        for (const user of [...(memberResult.data || []), ...(orgAdminResult.data || [])]) {
+          if (user.id && user.full_name) usersById.set(user.id, user)
+        }
+        if (profile?.id && profile.full_name && !usersById.has(profile.id)) {
+          usersById.set(profile.id, { id: profile.id, full_name: profile.full_name })
+        }
+
+        if (!cancelled) {
+          setCheckInConfirmUsers(
+            [...usersById.values()].sort((a, b) => a.full_name.localeCompare(b.full_name)),
+          )
+        }
+      } catch (loadError) {
+        if (!cancelled) setFormError(friendlyError(loadError))
+      } finally {
+        if (!cancelled) setCheckInConfirmUsersLoading(false)
+      }
+    }
+
+    loadCheckInConfirmUsers()
+    return () => {
+      cancelled = true
+    }
+  }, [actionType, profile?.full_name, profile?.id, profile?.org_id])
 
   const visibleRooms = useMemo(() => {
     const term = search.trim().toLowerCase()
@@ -172,7 +307,7 @@ export default function RoomStatusPage() {
     setActiveSlot(0)
     setUploadProgress(0)
     setFormError('')
-    setCheckInForm(createCheckInForm())
+    setCheckInForm(createCheckInForm({ checkInConfirmedBy: profile?.id || '' }))
     setCheckInErrors({})
     setSignature(null)
     setSignatureOpen(false)
@@ -515,6 +650,52 @@ export default function RoomStatusPage() {
     setHistoryLoading(false)
   }
 
+  function openAssignStaff(room) {
+    setRoomToAssign(room)
+    setAssignCleanerId('')
+    setAssignError('')
+  }
+
+  async function assignRoomCleaning(event) {
+    event?.preventDefault()
+    if (assignSaving || !roomToAssign) return
+    setAssignError('')
+    if (!assignCleanerId) {
+      setAssignError('Select a cleaning staff member.')
+      return
+    }
+
+    const startedAt = new Date()
+    const finishesAt = new Date(startedAt.getTime() + 3 * 60 * 60 * 1000)
+    const toTime = (date) =>
+      `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+
+    setAssignSaving(true)
+    try {
+      const { error: rpcError } = await supabase.rpc('assign_room_clean_task', {
+        p_work_date: startedAt.toISOString().slice(0, 10),
+        p_cleaner_id: assignCleanerId,
+        p_branch_id: roomToAssign.branch_id,
+        p_room_id: roomToAssign.room_id,
+        p_start_by: toTime(startedAt),
+        p_finish_by: toTime(finishesAt),
+      })
+      if (rpcError) throw rpcError
+
+      const cleanerName = cleaners.find((cleaner) => cleaner.id === assignCleanerId)?.full_name
+      setRoomToAssign(null)
+      setAssignCleanerId('')
+      toast(`Room ${roomToAssign.room_id} cleaning task assigned${cleanerName ? ` to ${cleanerName}` : ''}.`, {
+        tone: 'success',
+      })
+      await loadRooms()
+    } catch (assignError) {
+      setAssignError(friendlyError(assignError))
+    } finally {
+      setAssignSaving(false)
+    }
+  }
+
   const readyCount = rooms.filter((r) => r.current_status === 'ready').length
   const cleaningCount = rooms.filter((r) => r.current_status === 'clean_start').length
   const checkoutCount = rooms.filter((r) => r.current_status === 'check_out').length
@@ -531,6 +712,27 @@ export default function RoomStatusPage() {
       label: 'Work Track',
       sortable: true,
       render: (room) => room.branch_id,
+    },
+    {
+      key: 'assigned_worker',
+      label: 'Assigned Worker',
+      render: (room) => {
+        const worker = roomCleaningWorkers[roomKey(room.branch_id, room.room_id)]
+        if (worker) return worker.cleanerName
+        if (roomTaskError) {
+          return <span className="field-error" title={roomTaskError}>Unavailable</span>
+        }
+        if (!canManageStatus) return 'Not assigned'
+        return (
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => openAssignStaff(room)}
+          >
+            Assign staff
+          </button>
+        )
+      },
     },
     {
       key: 'current_status',
@@ -711,6 +913,12 @@ export default function RoomStatusPage() {
           </select>
         </div>
       </div>
+
+      {roomTaskError && (
+        <p className="field-error" role="alert">
+          Could not load room cleaning assignments: {roomTaskError}
+        </p>
+      )}
 
       {loading ? (
         <div className="page-state-inline">Loading work tracks...</div>
@@ -951,25 +1159,28 @@ export default function RoomStatusPage() {
                           {checkInErrors.idNumber && <small className="field-error" id="check-in-error-id-number">{checkInErrors.idNumber}</small>}
                         </label>
 
-                        <label className="check-in-field" htmlFor="check-in-phone">
-                          <span>Tel No <span className="required-mark">*</span></span>
-                          <input
-                            ref={(element) => { checkInFieldRefs.current.phone = element }}
-                            id="check-in-phone"
-                            name="phone"
-                            type="tel"
-                            value={checkInForm.phone}
-                            onChange={(event) => updateCheckInField('phone', event.target.value)}
-                            onBlur={() => validateCheckInField('phone')}
-                            maxLength={20}
-                            autoComplete="tel"
-                            inputMode="tel"
-                            required
-                            aria-invalid={Boolean(checkInErrors.phone)}
-                            aria-describedby={checkInErrors.phone ? 'check-in-error-phone' : undefined}
-                          />
+                        <div className="check-in-field">
+                          <label htmlFor="check-in-phone">Tel No <span className="required-mark">*</span></label>
+                          <div className="phone-input-group">
+                            <CountryCodeSelect id="check-in-phone-country-code" label="Phone" />
+                            <input
+                              ref={(element) => { checkInFieldRefs.current.phone = element }}
+                              id="check-in-phone"
+                              name="phone"
+                              type="tel"
+                              value={checkInForm.phone}
+                              onChange={(event) => updateCheckInField('phone', event.target.value)}
+                              onBlur={() => validateCheckInField('phone')}
+                              maxLength={20}
+                              autoComplete="tel"
+                              inputMode="tel"
+                              required
+                              aria-invalid={Boolean(checkInErrors.phone)}
+                              aria-describedby={checkInErrors.phone ? 'check-in-error-phone' : undefined}
+                            />
+                          </div>
                           {checkInErrors.phone && <small className="field-error" id="check-in-error-phone">{checkInErrors.phone}</small>}
-                        </label>
+                        </div>
 
                         <label className="check-in-field" htmlFor="check-in-address">
                           <span>Address</span>
@@ -988,18 +1199,21 @@ export default function RoomStatusPage() {
                           {checkInErrors.address && <small className="field-error" id="check-in-error-address">{checkInErrors.address}</small>}
                         </label>
 
-                        <label className="check-in-field" htmlFor="check-in-emergency-contact">
-                          <span>Emergency Contact</span>
-                          <input
-                            id="check-in-emergency-contact"
-                            name="emergencyContact"
-                            value={checkInForm.emergencyContact}
-                            onChange={(event) => updateCheckInField('emergencyContact', event.target.value)}
-                            onBlur={() => validateCheckInField('emergencyContact')}
-                            maxLength={150}
-                          />
+                        <div className="check-in-field">
+                          <label htmlFor="check-in-emergency-contact">Emergency Contact</label>
+                          <div className="phone-input-group">
+                            <CountryCodeSelect id="check-in-emergency-country-code" label="Emergency contact" />
+                            <input
+                              id="check-in-emergency-contact"
+                              name="emergencyContact"
+                              value={checkInForm.emergencyContact}
+                              onChange={(event) => updateCheckInField('emergencyContact', event.target.value)}
+                              onBlur={() => validateCheckInField('emergencyContact')}
+                              maxLength={150}
+                            />
+                          </div>
                           {checkInErrors.emergencyContact && <small className="field-error">{checkInErrors.emergencyContact}</small>}
-                        </label>
+                        </div>
 
                         <label className="check-in-field" htmlFor="check-in-car-reg">
                           <span>Car Registration</span>
@@ -1165,28 +1379,60 @@ export default function RoomStatusPage() {
                           {checkInErrors.amount && <small className="field-error" id="check-in-error-amount">{checkInErrors.amount}</small>}
                         </label>
 
-                        <label className="check-in-field" htmlFor="check-in-payment-status">
-                          <span>Payment Status <span className="required-mark">*</span></span>
+                        <label className="check-in-field" htmlFor="check-in-payment-method">
+                          <span>Payment Method <span className="required-mark">*</span></span>
                           <select
-                            id="check-in-payment-status"
-                            name="paymentStatus"
-                            value={checkInForm.paymentStatus}
-                            onChange={(event) => updateCheckInField('paymentStatus', event.target.value)}
-                            onBlur={() => validateCheckInField('paymentStatus')}
+                            id="check-in-payment-method"
+                            name="paymentMethod"
+                            value={checkInForm.paymentMethod}
+                            onChange={(event) => updateCheckInField('paymentMethod', event.target.value)}
+                            onBlur={() => validateCheckInField('paymentMethod')}
                             required
-                            aria-invalid={Boolean(checkInErrors.paymentStatus)}
-                            aria-describedby={checkInErrors.paymentStatus ? 'check-in-error-payment-status' : undefined}
+                            aria-invalid={Boolean(checkInErrors.paymentMethod)}
+                            aria-describedby={checkInErrors.paymentMethod ? 'check-in-error-payment-method' : undefined}
                           >
-                            <option value="paid">Paid</option>
-                            <option value="partial">Partial</option>
-                            <option value="pending">Pending</option>
+                            <option value="">Select payment method</option>
+                            <option value="cash">Cash</option>
+                            <option value="online_payment">Online payment</option>
+                            <option value="card_payment">Card payment</option>
+                            <option value="bank_transfer">Bank transfer</option>
+                            <option value="other">Other</option>
                           </select>
-                          {checkInErrors.paymentStatus && <small className="field-error" id="check-in-error-payment-status">{checkInErrors.paymentStatus}</small>}
+                          {checkInErrors.paymentMethod && <small className="field-error" id="check-in-error-payment-method">{checkInErrors.paymentMethod}</small>}
                         </label>
 
                         <label className="check-in-field">
                           <span>Checked in by</span>
                           <input value={profile?.full_name || ''} readOnly aria-readonly="true" />
+                        </label>
+
+                        <label className="check-in-field" htmlFor="check-in-confirmed-by">
+                          <span>Check-in confirmed by <span className="required-mark">*</span></span>
+                          <select
+                            id="check-in-confirmed-by"
+                            name="checkInConfirmedBy"
+                            value={checkInForm.checkInConfirmedBy}
+                            onChange={(event) => updateCheckInField('checkInConfirmedBy', event.target.value)}
+                            onBlur={() => validateCheckInField('checkInConfirmedBy')}
+                            disabled={checkInConfirmUsersLoading}
+                            required
+                            aria-invalid={Boolean(checkInErrors.checkInConfirmedBy)}
+                            aria-describedby={checkInErrors.checkInConfirmedBy
+                              ? 'check-in-error-confirmed-by'
+                              : undefined}
+                          >
+                            <option value="">
+                              {checkInConfirmUsersLoading ? 'Loading organization users...' : 'Select a user'}
+                            </option>
+                            {checkInConfirmUsers.map((user) => (
+                              <option key={user.id} value={user.id}>{user.full_name}</option>
+                            ))}
+                          </select>
+                          {checkInErrors.checkInConfirmedBy && (
+                            <small className="field-error" id="check-in-error-confirmed-by">
+                              {checkInErrors.checkInConfirmedBy}
+                            </small>
+                          )}
                         </label>
                       </div>
                     </section>
@@ -1202,6 +1448,25 @@ export default function RoomStatusPage() {
                           <li>No pets are allowed.</li>
                           <li>Full payment is due on arrival.</li>
                         </ul>
+                        <label className="check-in-field" htmlFor="check-in-additional-terms">
+                          <span>Additional terms (admin)</span>
+                          <textarea
+                            id="check-in-additional-terms"
+                            name="additionalTerms"
+                            value={checkInForm.additionalTerms}
+                            onChange={(event) => updateCheckInField('additionalTerms', event.target.value)}
+                            onBlur={() => validateCheckInField('additionalTerms')}
+                            maxLength={1000}
+                            rows={3}
+                            aria-invalid={Boolean(checkInErrors.additionalTerms)}
+                            aria-describedby={checkInErrors.additionalTerms ? 'check-in-error-additional-terms' : undefined}
+                          />
+                          {checkInErrors.additionalTerms && (
+                            <small className="field-error" id="check-in-error-additional-terms">
+                              {checkInErrors.additionalTerms}
+                            </small>
+                          )}
+                        </label>
                       </div>
                       <label className="check-in-terms" htmlFor="check-in-terms">
                         <input
@@ -1301,6 +1566,79 @@ export default function RoomStatusPage() {
                 onClose={() => setSignatureOpen(false)}
               />
             )}
+          </section>
+        </div>
+      )}
+
+      {roomToAssign && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onMouseDown={() => {
+            if (!assignSaving) setRoomToAssign(null)
+          }}
+        >
+          <section
+            className="modal-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="assign-room-cleaning-title"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <div className="modal-heading">
+              <div>
+                <p className="eyebrow">{roomToAssign.branch_id} · Room {roomToAssign.room_id}</p>
+                <h2 id="assign-room-cleaning-title">Assign room cleaning</h2>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Close"
+                disabled={assignSaving}
+                onClick={() => setRoomToAssign(null)}
+              >
+                ×
+              </button>
+            </div>
+            <form className="status-form" onSubmit={assignRoomCleaning} noValidate>
+              <label>
+                <span className="field-label">Cleaning staff</span>
+                <select
+                  value={assignCleanerId}
+                  onChange={(event) => setAssignCleanerId(event.target.value)}
+                  disabled={assignSaving || cleaners.length === 0}
+                  required
+                >
+                  <option value="">
+                    {cleaners.length ? 'Select cleaning staff' : 'No active cleaning staff available'}
+                  </option>
+                  {cleaners.map((cleaner) => (
+                    <option key={cleaner.id} value={cleaner.id}>{cleaner.full_name}</option>
+                  ))}
+                </select>
+              </label>
+              <p className="field-hint">
+                This creates a “Room clean” task for {roomToAssign.room_id}, starting now and scheduled for 3 hours.
+              </p>
+              {assignError && <p className="field-error" role="alert">{assignError}</p>}
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={assignSaving}
+                  onClick={() => setRoomToAssign(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="primary-button"
+                  disabled={assignSaving || cleaners.length === 0}
+                >
+                  {assignSaving ? 'Assigning...' : 'Go'}
+                </button>
+              </div>
+            </form>
           </section>
         </div>
       )}

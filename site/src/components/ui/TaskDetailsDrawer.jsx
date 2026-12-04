@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import StatusBadge from './StatusBadge'
+import { formatDate } from '../../lib/format'
 
 export default function TaskDetailsDrawer({ open, onClose, task, cleanerName, templateName, workDate, onEdit }) {
   useEffect(() => {
@@ -36,7 +37,7 @@ export default function TaskDetailsDrawer({ open, onClose, task, cleanerName, te
           >
             <header className="wt-drawer-header">
               <div>
-                <p className="wt-eyebrow">{workDate || 'Daily Task'}</p>
+                <p className="wt-eyebrow">{workDate ? formatDate(workDate) : 'Daily Task'}</p>
                 <h3>{task.task_name}</h3>
               </div>
               <button type="button" className="icon-button" aria-label="Close drawer" onClick={onClose}>

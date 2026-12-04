@@ -109,6 +109,15 @@ export function validateCheckInPayload(body) {
   if (emergencyContact.error) return emergencyContact
   const carReg = optionalText(body.carReg, 'Vehicle registration', 32)
   if (carReg.error) return carReg
+  const additionalTerms = optionalText(body.additionalTerms, 'Additional terms', 1000)
+  if (additionalTerms.error) return additionalTerms
+
+  if (
+    typeof body.checkInConfirmedBy !== 'string' ||
+    !UUID_PATTERN.test(body.checkInConfirmedBy)
+  ) {
+    return { error: 'Check-in confirmation user must be a valid UUID' }
+  }
 
   let visitReason = body.visitReason
   if (visitReason === undefined || visitReason === null || visitReason === '') {
@@ -143,8 +152,8 @@ export function validateCheckInPayload(body) {
   }
   const currency = currencyInput.trim().toUpperCase()
 
-  if (!['paid', 'partial', 'pending'].includes(body.paymentStatus)) {
-    return { error: 'Payment status must be paid, partial, or pending' }
+  if (!['cash', 'online_payment', 'card_payment', 'bank_transfer', 'other'].includes(body.paymentMethod)) {
+    return { error: 'Payment method must be cash, online_payment, card_payment, bank_transfer, or other' }
   }
   if (body.termsAccepted !== true) {
     return { error: 'Guest must accept the terms and conditions' }
@@ -208,12 +217,14 @@ export function validateCheckInPayload(body) {
       address: address.value,
       emergencyContact: emergencyContact.value,
       carReg: carReg.value,
+      additionalTerms: additionalTerms.value,
+      checkInConfirmedBy: body.checkInConfirmedBy.toLowerCase(),
       visitReason,
       checkInAt: checkInAt.value,
       checkOutAt: checkOutAt.value,
       amount,
       currency,
-      paymentStatus: body.paymentStatus,
+      paymentMethod: body.paymentMethod,
       termsAccepted: true,
       termsVersion: termsVersion.value,
       billMediaId: billMediaId.toLowerCase(),
@@ -252,7 +263,7 @@ export default async function handler(request, response) {
   const payload = validation.value
   let result
   try {
-    result = await client.rpc('check_in_room', {
+    result = await client.rpc('check_in_room_with_terms', {
       p_actor_id: userId,
       p_submission_id: payload.submissionId,
       p_room_id: payload.roomId,
@@ -267,12 +278,14 @@ export default async function handler(request, response) {
       p_check_out_at: payload.checkOutAt,
       p_amount: payload.amount,
       p_currency: payload.currency,
-      p_payment_status: payload.paymentStatus,
+      p_payment_method: payload.paymentMethod,
       p_terms_accepted: payload.termsAccepted,
       p_terms_version: payload.termsVersion,
       p_bill_media_id: payload.billMediaId,
       p_id_media_id: payload.idMediaId,
       p_signature_media_id: payload.signatureMediaId,
+      p_check_in_confirmed_by: payload.checkInConfirmedBy,
+      p_additional_terms: payload.additionalTerms,
       p_extra_guests: payload.extraGuests,
     })
   } catch (error) {
@@ -292,7 +305,7 @@ export default async function handler(request, response) {
     if (/Only active organization admins|account is inactive/i.test(error.message)) {
       return json(response, 403, { error: 'Active organization admin access is required' })
     }
-    if (/Submission ID is already in use/i.test(error.message)) {
+    if (/Submission ID is already in use|Additional terms conflict/i.test(error.message)) {
       return json(response, 409, { error: 'This check-in submission conflicts with another request' })
     }
     if (/is not available in this organization/i.test(error.message)) {

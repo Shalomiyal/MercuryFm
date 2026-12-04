@@ -582,9 +582,13 @@ begin
       amount numeric(12,2) not null check (amount >= 0),
       currency text not null default 'LKR',
       payment_status text not null default 'pending'
-        check (payment_status in ('paid', 'partial', 'pending')),
+        check (payment_status in (
+          'paid', 'partial', 'pending', 'cash', 'online_payment',
+          'card_payment', 'bank_transfer', 'other'
+        )),
       terms_accepted boolean not null check (terms_accepted),
       terms_version text not null,
+      additional_terms text,
       bill_media_id uuid not null references %1$I.media(id),
       id_media_id uuid references %1$I.media(id),
       signature_media_id uuid not null references %1$I.media(id),
@@ -592,6 +596,7 @@ begin
       check_out_media_id uuid references %1$I.media(id) on delete set null,
       checked_out_by uuid references public.profiles(id) on delete set null,
       created_by uuid references public.profiles(id) on delete set null,
+      check_in_confirmed_by uuid references public.profiles(id) on delete set null,
       created_at timestamptz not null default now(),
       check (check_out_at > check_in_at),
       check (checked_out_at is null or checked_out_at >= check_in_at)
@@ -1052,5 +1057,274 @@ grant execute on function public.check_in_room(
   timestamptz, timestamptz, numeric, text, text, boolean, text,
   uuid, uuid, uuid, jsonb
 ) to service_role;
+
+create function public.check_in_room_with_terms(
+  p_actor_id uuid,
+  p_submission_id uuid,
+  p_room_id text,
+  p_guest_name text,
+  p_id_number text,
+  p_phone text,
+  p_address text,
+  p_emergency_contact text,
+  p_car_reg text,
+  p_visit_reason text,
+  p_check_in_at timestamptz,
+  p_check_out_at timestamptz,
+  p_amount numeric,
+  p_currency text,
+  p_payment_method text,
+  p_terms_accepted boolean,
+  p_terms_version text,
+  p_bill_media_id uuid,
+  p_id_media_id uuid,
+  p_signature_media_id uuid,
+  p_check_in_confirmed_by uuid,
+  p_additional_terms text,
+  p_extra_guests jsonb default '[]'::jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+  v_schema text;
+  v_org_id uuid;
+  v_existing_id uuid;
+  v_existing_terms text;
+  v_existing_payment_method text;
+  v_existing_confirmed_by uuid;
+  v_confirmed_by_is_member boolean;
+  v_additional_terms text := nullif(btrim(coalesce(p_additional_terms, '')), '');
+  v_result jsonb;
+begin
+  if p_payment_method is null or p_payment_method not in (
+    'cash', 'online_payment', 'card_payment', 'bank_transfer', 'other'
+  ) then
+    raise exception 'Invalid payment method.';
+  end if;
+  if length(coalesce(v_additional_terms, '')) > 1000 then
+    raise exception 'Additional terms must be at most 1000 characters.';
+  end if;
+  if p_check_in_confirmed_by is null then
+    raise exception 'A check-in confirmer is required.';
+  end if;
+
+  select organization.schema_name, organization.id
+    into v_schema, v_org_id
+    from public.profiles profile
+    join public.organizations organization on organization.id = profile.org_id
+   where profile.id = p_actor_id
+     and profile.role in ('org_admin', 'admin')
+     and organization.is_active;
+
+  if v_schema is null then
+    raise exception 'Only active organization admins can check in a room.';
+  end if;
+
+  execute format(
+    'select exists (
+       select 1 from %I.members tenant_member
+        where tenant_member.id = $1 and tenant_member.is_active
+     ) or exists (
+       select 1 from public.profiles profile
+        where profile.id = $1 and profile.org_id = $2 and profile.role = ''org_admin''
+     )',
+    v_schema
+  ) into v_confirmed_by_is_member using p_check_in_confirmed_by, v_org_id;
+
+  if not v_confirmed_by_is_member then
+    raise exception 'Check-in confirmer must be an active user in this organization.';
+  end if;
+
+  if p_submission_id is not null then
+    perform pg_advisory_xact_lock(hashtextextended(p_submission_id::text, 0));
+    execute format(
+      'select id, additional_terms, payment_status, check_in_confirmed_by
+         from %I.check_ins where submission_id = $1',
+      v_schema
+    ) into v_existing_id, v_existing_terms, v_existing_payment_method, v_existing_confirmed_by
+      using p_submission_id;
+  end if;
+
+  v_result := public.check_in_room(
+    p_actor_id,
+    p_submission_id,
+    p_room_id,
+    p_guest_name,
+    p_id_number,
+    p_phone,
+    p_address,
+    p_emergency_contact,
+    p_car_reg,
+    p_visit_reason,
+    p_check_in_at,
+    p_check_out_at,
+    p_amount,
+    p_currency,
+    p_payment_status => 'pending',
+    p_terms_accepted => p_terms_accepted,
+    p_terms_version => p_terms_version,
+    p_bill_media_id => p_bill_media_id,
+    p_id_media_id => p_id_media_id,
+    p_signature_media_id => p_signature_media_id,
+    p_extra_guests => p_extra_guests
+  );
+
+  if v_existing_id is null then
+    execute format(
+      'update %I.check_ins
+          set payment_status = $1,
+              additional_terms = $2,
+              check_in_confirmed_by = $3
+        where id = $4',
+      v_schema
+    ) using
+      p_payment_method,
+      v_additional_terms,
+      p_check_in_confirmed_by,
+      (v_result ->> 'checkInId')::uuid;
+  elsif v_existing_terms is distinct from v_additional_terms
+     or v_existing_payment_method is distinct from p_payment_method
+     or v_existing_confirmed_by is distinct from p_check_in_confirmed_by then
+    raise exception 'Submission ID is already in use.';
+  end if;
+
+  return v_result;
+end;
+$function$;
+
+revoke all on function public.check_in_room_with_terms(
+  uuid, uuid, text, text, text, text, text, text, text, text,
+  timestamptz, timestamptz, numeric, text, text, boolean, text,
+  uuid, uuid, uuid, uuid, text, jsonb
+) from public, anon, authenticated;
+grant execute on function public.check_in_room_with_terms(
+  uuid, uuid, text, text, text, text, text, text, text, text,
+  timestamptz, timestamptz, numeric, text, text, boolean, text,
+  uuid, uuid, uuid, uuid, text, jsonb
+) to service_role;
+
+notify pgrst, 'reload schema';
+
+-- Create a room-clean task and its cleaner assignment in one transaction.
+create or replace function public.assign_room_clean_task(
+  p_work_date date,
+  p_cleaner_id uuid,
+  p_branch_id text,
+  p_room_id text,
+  p_start_by time,
+  p_finish_by time
+)
+returns bigint
+language plpgsql
+security definer
+set search_path = public
+as $function$
+declare
+  v_schema text;
+  v_cleaner_is_active boolean;
+  v_room_matches_branch boolean;
+  v_assignment_id bigint;
+  v_existing_cleaner_id uuid;
+  v_task_id bigint;
+begin
+  v_schema := public.my_schema();
+  if v_schema is null then
+    raise exception 'No active organization is assigned to this account.';
+  end if;
+  if not public.is_org_staff(v_schema) then
+    raise exception 'Permission denied.';
+  end if;
+  if p_work_date is null
+     or p_cleaner_id is null
+     or nullif(btrim(p_branch_id), '') is null
+     or nullif(btrim(p_room_id), '') is null then
+    raise exception 'Work date, cleaner, branch, and room are required.';
+  end if;
+  if p_start_by is null or p_finish_by is null then
+    raise exception 'Start and finish times are required.';
+  end if;
+
+  execute format(
+    'select exists (
+       select 1 from %I.members
+        where id = $1 and role = ''cleaner'' and is_active
+     )',
+    v_schema
+  ) into v_cleaner_is_active using p_cleaner_id;
+  if not v_cleaner_is_active then
+    raise exception 'Selected cleaning staff is not active in this organization.';
+  end if;
+
+  execute format(
+    'select exists (
+       select 1 from %I.rooms
+        where room_id = $1 and branch_id = $2
+     )',
+    v_schema
+  ) into v_room_matches_branch using p_room_id, p_branch_id;
+  if not v_room_matches_branch then
+    raise exception 'Selected room does not belong to the selected branch.';
+  end if;
+
+  perform pg_advisory_xact_lock(
+    hashtextextended(p_work_date::text || ':' || p_branch_id || ':' || p_room_id, 0)
+  );
+
+  execute format(
+    'select a.id, a.cleaner_id, dt.id
+       from %I.daily_assignments a
+       join %I.daily_tasks dt on dt.assignment_id = a.id
+       left join %I.daily_task_field_values branch_field
+         on branch_field.daily_task_id = dt.id and branch_field.field_name = ''__branch__''
+       left join %I.daily_task_field_values room_field
+         on room_field.daily_task_id = dt.id and room_field.field_name = ''__room__''
+      where a.work_date = $1
+        and lower(btrim(dt.task_name)) = ''room clean''
+        and coalesce(nullif(dt.branch_id, ''''), branch_field.field_value) = $2
+        and coalesce(nullif(dt.room_id, ''''), room_field.field_value) = $3
+      order by dt.id
+      limit 1
+      for update of a, dt',
+    v_schema,
+    v_schema,
+    v_schema,
+    v_schema
+  ) into v_assignment_id, v_existing_cleaner_id, v_task_id
+    using p_work_date, p_branch_id, p_room_id;
+
+  if v_task_id is not null then
+    if v_existing_cleaner_id = p_cleaner_id then
+      return v_task_id;
+    end if;
+    raise exception 'A room-clean task is already assigned for this room and date.';
+  end if;
+
+  execute format(
+    'insert into %I.daily_assignments (work_date, cleaner_id, template_id)
+     values ($1, $2, null)
+     returning id',
+    v_schema
+  ) into v_assignment_id using p_work_date, p_cleaner_id;
+
+  execute format(
+    'insert into %I.daily_tasks
+       (assignment_id, task_name, start_by, finish_by, branch_id, room_id)
+     values ($1, ''Room clean'', $2, $3, $4, $5)
+     returning id',
+    v_schema
+  ) into v_task_id
+    using v_assignment_id, p_start_by, p_finish_by, p_branch_id, p_room_id;
+
+  return v_task_id;
+end;
+$function$;
+
+revoke all on function public.assign_room_clean_task(date, uuid, text, text, time, time)
+  from public, anon;
+grant execute on function public.assign_room_clean_task(date, uuid, text, text, time, time)
+  to authenticated, service_role;
 
 notify pgrst, 'reload schema';

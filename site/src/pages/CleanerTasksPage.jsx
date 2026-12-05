@@ -20,6 +20,7 @@ import CameraCapture from '../components/ui/CameraCapture'
 import CleanerMediaPreview from '../components/ui/CleanerMediaPreview'
 import LoadMoreButton from '../components/ui/LoadMoreButton'
 import { formatTime, friendlyError } from '../lib/format'
+import { isRoomCleaningTask } from '../lib/taskLock'
 import { statusLabel } from '../lib/rooms'
 import ShiftBanner from '../components/ShiftBanner'
 
@@ -463,7 +464,7 @@ export default function CleanerTasksPage() {
             const effectiveRoomId = task.room_id || assignedRoom?.room_id || ''
             const roomStatus = assignedRoom?.current_status
             const isRoomCheckedOut = roomStatus === 'check_out'
-            const isLocked = state === 'not_started' && Boolean(effectiveRoomId) && !isRoomCheckedOut
+            const isLocked = state === 'not_started' && isRoomCleaningTask(task) && Boolean(effectiveRoomId) && !isRoomCheckedOut
 
             return (
               <article className="cleaner-task-card" key={task.id}>
@@ -480,6 +481,7 @@ export default function CleanerTasksPage() {
                 </div>
                 {run?.started_at && <p className="task-meta">Started {formatTime(run.started_at)}</p>}
                 {run?.finished_at && <p className="task-meta">Finished {formatTime(run.finished_at)}</p>}
+{!isRoomCleaningTask(task) && task.branch_id && <p className="task-meta">Location: {task.branch_id}</p>}
 
                 {isLocked && (
                   <div

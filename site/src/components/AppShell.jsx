@@ -78,6 +78,16 @@ function IconBookings() {
   )
 }
 
+function IconAttendance() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4 21c0-4 3.6-6 8-6s8 2 8 6" />
+      <path d="M9 11l1.5 1.5L14 9" />
+    </svg>
+  )
+}
+
 function IconSetup() {
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
@@ -217,6 +227,7 @@ export default function AppShell({ role }) {
             { label: 'Bookings', path: '/admin/bookings', pageKey: 'bookings', icon: IconBookings },
             { label: 'Task Management', path: '/admin/tasks', pageKey: 'task-management', icon: IconTasks },
             { label: 'Task Tracking', path: '/admin/task-tracking', pageKey: 'task-tracking', icon: IconTaskTracking },
+            { label: 'Attendance', path: '/admin/attendance', pageKey: 'attendance', icon: IconAttendance },
             { label: 'Task Chat', path: '/admin/feed', pageKey: 'task-feed', icon: IconFeed },
           ],
         },

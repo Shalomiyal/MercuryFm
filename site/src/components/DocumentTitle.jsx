@@ -17,6 +17,7 @@ const TITLES = {
   '/admin/bookings': 'Bookings · Work Track',
   '/admin/tasks': 'Task Management · Work Track',
   '/admin/task-tracking': 'Task Tracking · Work Track',
+  '/admin/attendance': 'Attendance · Work Track',
   '/admin/feed': 'Task Chat · Work Track',
   '/admin/templates': 'Task Management · Work Track',
   '/admin/users': 'Staff & Users · Work Track',

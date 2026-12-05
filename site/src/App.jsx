@@ -9,6 +9,7 @@ const LoginPage = lazy(() => import('./pages/LoginPage'))
 const RoomStatusPage = lazy(() => import('./pages/RoomStatusPage'))
 const DailyTasksPage = lazy(() => import('./pages/DailyTasksPage'))
 const TaskTrackingPage = lazy(() => import('./pages/TaskTrackingPage'))
+const AttendancePage = lazy(() => import('./pages/AttendancePage'))
 const BookingsPage = lazy(() => import('./pages/BookingsPage'))
 const WorkFeedPage = lazy(() => import('./pages/WorkFeedPage'))
 const CleanerTasksPage = lazy(() => import('./pages/CleanerTasksPage'))
@@ -65,6 +66,9 @@ export default function App() {
               </Route>
               <Route element={<ProtectedRoute role="org_admin" />}>
                 <Route path="/admin/access-management" element={<AccessManagementPage />} />
+              </Route>
+              <Route element={<ProtectedRoute roles={['org_admin', 'admin']} />}>
+                <Route path="/admin/attendance" element={<AttendancePage />} />
               </Route>
             </Route>
           </Route>

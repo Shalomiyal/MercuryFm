@@ -410,3 +410,50 @@ export async function downloadTaskTrackingWorkbook(tasks) {
   const date = new Date().toISOString().slice(0, 10)
   return downloadWorkbook(workbook, `mercuryfm-task-tracking-${date}.xlsx`)
 }
+
+export async function downloadAttendanceWorkbook(rows) {
+  if (!rows?.length) throw new Error('There are no attendance records to export.')
+
+  const ExcelJS = await getExcelJS()
+  const workbook = new ExcelJS.Workbook()
+  const sheet = workbook.addWorksheet('Attendance')
+  sheet.columns = [
+    { header: 'Staff Name', key: 'staffName', width: 24 },
+    { header: 'Role', key: 'role', width: 14 },
+    { header: 'Date', key: 'date', width: 16 },
+    { header: 'Check-In', key: 'checkIn', width: 20 },
+    { header: 'Check-Out', key: 'checkOut', width: 20 },
+    { header: 'Duration', key: 'duration', width: 14 },
+    { header: 'Check-In Location', key: 'checkInLocation', width: 42 },
+    { header: 'Check-Out Location', key: 'checkOutLocation', width: 42 },
+    { header: 'Note', key: 'note', width: 30 },
+    { header: 'Status', key: 'status', width: 24 },
+  ]
+
+  for (const row of rows) sheet.addRow(row)
+
+  const header = sheet.getRow(1)
+  header.font = { bold: true, color: { argb: 'FFFFFFFF' } }
+  header.fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: 'FF9B1C2E' },
+  }
+  header.alignment = { vertical: 'middle', wrapText: true }
+  header.height = 30
+  sheet.views = [{ state: 'frozen', ySplit: 1 }]
+  sheet.autoFilter = {
+    from: { row: 1, column: 1 },
+    to: { row: 1, column: sheet.columns.length },
+  }
+
+  for (const row of sheet.getRows(2, rows.length) || []) {
+    row.getCell('date').numFmt = '@'
+    row.getCell('checkIn').numFmt = 'dd/mm/yyyy hh:mm'
+    row.getCell('checkOut').numFmt = 'dd/mm/yyyy hh:mm'
+    row.alignment = { vertical: 'top', wrapText: true }
+  }
+
+  const date = new Date().toISOString().slice(0, 10)
+  return downloadWorkbook(workbook, `mercuryfm-attendance-${date}.xlsx`)
+}

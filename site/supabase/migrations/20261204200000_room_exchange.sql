@@ -44,6 +44,8 @@ begin
       create policy room_exchanges_insert on %1$I.room_exchanges for insert
         with check (false);  -- only the SECURITY DEFINER function can insert
 
+      grant select on %1$I.room_exchanges to authenticated;
+
       -- NO update or delete policies for anyone
 
     $ddl$, s);
@@ -70,16 +72,16 @@ begin
     using p_room_id;
 
   if v_branch_id is null then
-    raise exception 'Room %% not found in schema %%', p_room_id, p_schema;
+    raise exception 'Room % not found in schema %', p_room_id, p_schema;
   end if;
 
   v_finish_by := (now() + interval '4 hours')::time;
 
-  execute format($sql$
-    insert into %1$I.daily_tasks (assignment_id, task_name, finish_by, room_id, branch_id)
-    values ($1, $2, $3, $4, $5)
-  $sql$, p_schema)
-  using p_assignment_id, p_task_name, p_room_id, v_branch_id;
+  execute format(
+    'insert into %1$I.daily_tasks (assignment_id, task_name, finish_by, room_id, branch_id) values ($1, $2, $3, $4, $5)',
+    p_schema
+  )
+  using p_assignment_id, p_task_name, v_finish_by, p_room_id, v_branch_id;
 end;
 $$;
 
@@ -165,35 +167,31 @@ begin
     using p_new_room_id, p_check_in_id;
 
   -- Insert status for OLD room (clean_start - room needs cleaning) -- NOT 'check_out' to avoid triggering checkout trigger
-  execute format($sql$
-    insert into %1$I.room_status_history (room_id, status, status_time, created_by)
-    values ($1, 'clean_start', now(), $2)
-    on conflict do nothing
-  $sql$, v_schema)
+  execute format(
+    'insert into %1$I.room_status_history (room_id, status, status_time, created_by) values ($1, ''clean_start'', now(), $2) on conflict do nothing',
+    v_schema
+  )
   using v_old_room_id, auth.uid();
 
   -- Insert status for NEW room (check_in)
-  execute format($sql$
-    insert into %1$I.room_status_history (room_id, status, status_time, created_by)
-    values ($1, 'check_in', now(), $2)
-    on conflict do nothing
-  $sql$, v_schema)
+  execute format(
+    'insert into %1$I.room_status_history (room_id, status, status_time, created_by) values ($1, ''check_in'', now(), $2) on conflict do nothing',
+    v_schema
+  )
   using p_new_room_id, auth.uid();
 
   -- Create cleaning task for OLD room
-  execute format($sql$
-    select id from %1$I.members
-    where role = 'cleaner' and is_active = true
-    order by random() limit 1
-  $sql$, v_schema)
+  execute format(
+    'select id from %1$I.members where role = ''cleaner'' and is_active = true order by random() limit 1',
+    v_schema
+  )
   into v_cleaner_id;
 
   if v_cleaner_id is not null then
-    execute format($sql$
-      insert into %1$I.daily_assignments (work_date, template_id, cleaner_id)
-      values (current_date, null, $1)
-      returning id
-    $sql$, v_schema)
+    execute format(
+      'insert into %1$I.daily_assignments (work_date, template_id, cleaner_id) values (current_date, null, $1) returning id',
+      v_schema
+    )
     into v_assignment_id
     using v_cleaner_id;
 
@@ -201,14 +199,10 @@ begin
   end if;
 
   -- Record the exchange
-  execute format($sql$
-    insert into %1$I.room_exchanges (
-      check_in_id, from_room_id, to_room_id, branch_id,
-      reason, note, rate_difference, exchanged_by
-    )
-    values ($1, $2, $3, $4, $5, $6, $7, $7)
-    returning id
-  $sql$, v_schema)
+  execute format(
+    'insert into %1$I.room_exchanges (check_in_id, from_room_id, to_room_id, branch_id, reason, note, rate_difference, exchanged_by) values ($1, $2, $3, $4, $5, $6, $7, $8) returning id',
+    v_schema
+  )
   using
     p_check_in_id,
     v_old_room_id,
@@ -216,7 +210,7 @@ begin
     v_branch_id,
     p_reason,
     p_note,
-    p_rate_difference,
+    v_rate_diff,
     auth.uid();
 
   return jsonb_build_object(
@@ -231,75 +225,5 @@ $$;
 
 revoke all on function public.exchange_room(uuid, text, text, text, numeric) from public, anon, authenticated;
 grant execute on function public.exchange_room(uuid, text, text, text, numeric) to authenticated;
-
--- Add to tenant provisioning for new orgs
-do $do$
-declare
-  s text;
-begin
-  for s in
-    select o.schema_name
-      from public.organizations o
-     where o.schema_name like 'org\_%'
-       and to_regclass(quote_ident(o.schema_name) || '.rooms') is not null
-       and to_regclass(quote_ident(o.schema_name) || '.check_ins') is not null
-  loop
-    execute format($ddl$
-      -- room_exchanges table
-      create table if not exists %1$I.room_exchanges (
-        id                bigint generated always as identity primary key,
-        check_in_id       uuid not null references %1$I.check_ins(id) on delete cascade,
-        from_room_id      text not null references %1$I.rooms(room_id),
-        to_room_id        text not null references %1$I.rooms(room_id),
-        branch_id         text not null references %1$I.branches(branch_id),
-        reason            text not null
-          check (reason in ('guest_dislikes', 'noise', 'ac_issue', 'maintenance', 'upgrade', 'downgrade', 'other')),
-        note              text,
-        rate_difference   numeric(12,2) default 0,
-        exchanged_by      uuid not null references public.profiles(id),
-        exchanged_at      timestamptz not null default now()
-      );
-      create index if not exists room_exchanges_check_in_idx on %1$I.room_exchanges (check_in_id);
-      create index if not exists room_exchanges_from_room_idx on %1$I.room_exchanges (from_room_id);
-      create index if not exists room_exchanges_to_room_idx   on %1$I.room_exchanges (to_room_id);
-
-      alter table %1$I.room_exchanges enable row level security;
-
-      drop policy if exists room_exchanges_read on %1$I.room_exchanges;
-      create policy room_exchanges_read on %1$I.room_exchanges for select
-        using (public.is_org_staff(%1$L));
-
-      drop policy if exists room_exchanges_insert on %1$I.room_exchanges;
-      create policy room_exchanges_insert on %1$I.room_exchanges for insert
-        with check (false);
-
-      -- Helper function for cleaning tasks
-      create or replace function %1$I.create_room_cleaning_task(
-        p_room_id text,
-        p_assignment_id bigint,
-        p_task_name text default 'Clean room'
-      ) returns void
-      language plpgsql
-      security definer
-      set search_path = pg_catalog, public
-      as $$
-      declare
-        v_branch_id text;
-        v_finish_by time;
-      begin
-        select branch_id into v_branch_id from %1$I.rooms where room_id = p_room_id;
-        if v_branch_id is null then
-          raise exception 'Room %% not found', p_room_id;
-        end if;
-        v_finish_by := (now() + interval '4 hours')::time;
-        insert into %1$I.daily_tasks (assignment_id, task_name, finish_by, room_id, branch_id)
-        values (p_assignment_id, p_task_name, v_finish_by, p_room_id, v_branch_id);
-      end $$;
-
-      revoke all on function %1$I.create_room_cleaning_task(text, bigint, text) from public, anon, authenticated;
-      grant execute on function %1$I.create_room_cleaning_task(text, bigint, text) to authenticated;
-    $ddl$, s);
-  end loop;
-end $do$;
 
 notify pgrst, 'reload schema';

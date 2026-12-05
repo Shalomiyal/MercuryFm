@@ -21,6 +21,7 @@ import CleanerMediaPreview from '../components/ui/CleanerMediaPreview'
 import LoadMoreButton from '../components/ui/LoadMoreButton'
 import { formatTime, friendlyError } from '../lib/format'
 import { statusLabel } from '../lib/rooms'
+import ShiftBanner from '../components/ShiftBanner'
 
 function today() {
   return new Date().toISOString().slice(0, 10)
@@ -71,7 +72,7 @@ function isSchemaError(error) {
 }
 
 export default function CleanerTasksPage() {
-  const { schemaName } = useAuth()
+  const { schemaName, profile } = useAuth()
   const { revision } = useDataRefresh()
   const [tasks, setTasks] = useState([])
   const [branches, setBranches] = useState([])
@@ -433,6 +434,9 @@ export default function CleanerTasksPage() {
           <h2>My tasks</h2>
         </div>
       </div>
+
+      <ShiftBanner variant="compact" />
+
       <div className="task-filter" role="group" aria-label="Filter tasks">
         {[
           ['all', 'All'],

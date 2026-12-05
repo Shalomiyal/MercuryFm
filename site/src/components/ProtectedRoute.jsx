@@ -23,14 +23,14 @@ export default function ProtectedRoute({ role, roles }) {
     session,
     profile,
     schemaName,
-    initialLoadComplete,
+    loading,
     pageKeys,
     pageAccessLoading,
     pageAccessError,
   } = useAuth()
   const location = useLocation()
 
-  if (!initialLoadComplete) {
+  if (loading) {
     return <div className="page-state">Loading...</div>
   }
   if (!session) {

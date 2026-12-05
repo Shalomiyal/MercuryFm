@@ -1,16 +1,18 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { db } from '../lib/db'
-import { supabase } from '../lib/supabase'
-import { useDataRefresh } from '../contexts/DataRefreshContext'
-import { usePagination } from '../hooks/usePagination'
-import CleanerMediaPreview from '../components/ui/CleanerMediaPreview'
-import DateInput from '../components/ui/DateInput'
-import EmptyState from '../components/ui/EmptyState'
-import LoadMoreButton from '../components/ui/LoadMoreButton'
-import PageHeader from '../components/ui/PageHeader'
-import StatusBadge from '../components/ui/StatusBadge'
-import { downloadBookingsWorkbook } from '../lib/excel'
-import { formatDateTime, formatPayment, friendlyError } from '../lib/format'
+import { useCallback, useEffect, useState } from 'react'
+import { supabase } from '@lib/supabase'
+import { useAuth } from '@contexts/AuthContext'
+import { useDataRefresh } from '@contexts/DataRefreshContext'
+import { usePagination } from '@hooks/usePagination'
+import CleanerMediaPreview from '@components/ui/CleanerMediaPreview'
+import DataTable from '@components/ui/DataTable'
+import DateInput from '@components/ui/DateInput'
+import EmptyState from '@components/ui/EmptyState'
+import LoadMoreButton from '@components/ui/LoadMoreButton'
+import PageHeader from '@components/ui/PageHeader'
+import StatusBadge from '@components/ui/StatusBadge'
+import { useToast } from '@components/ui/ToastProvider'
+import { downloadBookingsWorkbook } from '@lib/excel'
+import { formatDateTime, formatPayment, friendlyError } from '@lib/format'
 
 const PAGE_SIZE = 200
 const DISPLAY_PAGE_SIZE = 12
@@ -77,11 +79,12 @@ function BookingMedia({ media, label }) {
   )
 }
 
-function BookingCard({ booking, namesById, mediaById }) {
+function BookingCard({ booking, namesById, mediaById, onExchangeClick }) {
   const guests = booking.guests || []
   const roomLabel = booking.room?.room_id || booking.room_id
   const branchLabel = booking.room?.branch_id
   const checkoutRecorded = Boolean(booking.checked_out_at)
+  const isAdmin = booking.isAdmin || false
 
   return (
     <article className="booking-card">
@@ -95,6 +98,17 @@ function BookingCard({ booking, namesById, mediaById }) {
           status={checkoutRecorded ? 'completed' : 'active'}
           label={checkoutRecorded ? 'Checked out' : 'In house'}
         />
+        {isAdmin && !checkoutRecorded && (
+          <button
+            type="button"
+            className="secondary-button"
+            style={{ marginLeft: 'auto', fontSize: '12px', padding: '4px 8px' }}
+            onClick={() => onExchangeClick?.(booking)}
+            title="Change room for this guest"
+          >
+            Change room
+          </button>
+        )}
       </div>
 
       <div className="booking-stay-summary">
@@ -210,6 +224,7 @@ function BookingCard({ booking, namesById, mediaById }) {
 }
 
 export default function BookingsPage() {
+  const { profile } = useAuth()
   const { revision } = useDataRefresh()
   const [bookings, setBookings] = useState([])
   const [search, setSearch] = useState('')
@@ -222,6 +237,22 @@ export default function BookingsPage() {
   const [error, setError] = useState('')
   const [exporting, setExporting] = useState(false)
   const [exportFeedback, setExportFeedback] = useState('')
+
+  // Exchange room modal state
+  const [exchangeModal, setExchangeModal] = useState(null)
+  const [exchangeLoading, setExchangeLoading] = useState(false)
+  const [exchangeError, setExchangeError] = useState('')
+  const [availableRooms, setAvailableRooms] = useState([])
+  const [availableRoomsLoading, setAvailableRoomsLoading] = useState(false)
+
+  // Room change requests state
+  const [changeRequests, setChangeRequests] = useState([])
+  const [changeRequestsLoading, setChangeRequestsLoading] = useState(false)
+  const [changeRequestsError, setChangeRequestsError] = useState('')
+
+  const isAdmin = profile?.role === 'org_admin' || profile?.role === 'admin'
+
+  const [activeTab, setActiveTab] = useState('bookings')
 
   const loadBookings = useCallback(async () => {
     setLoading(true)
@@ -253,14 +284,15 @@ export default function BookingsPage() {
         return
       }
 
-      const [guestsResult, roomsResult, membersResult, profilesResult, mediaResult] =
+      const [guestsResult, roomsResult, branchesResult, membersResult, profilesResult, mediaResult] =
         await Promise.all([
           orgDb
             .from('check_in_guests')
             .select('id, check_in_id, name, id_number, sort_order')
             .in('check_in_id', checkInIds)
             .order('sort_order'),
-          orgDb.from('rooms').select('room_id, branch_id').in('room_id', roomIds),
+          orgDb.from('rooms').select('room_id, branch_id, current_status').order('room_id'),
+          orgDb.from('branches').select('branch_id').order('branch_id'),
           actorIds.length
             ? orgDb.from('members').select('id, full_name').in('id', actorIds)
             : Promise.resolve({ data: [], error: null }),
@@ -275,6 +307,7 @@ export default function BookingsPage() {
       for (const result of [
         guestsResult,
         roomsResult,
+        branchesResult,
         membersResult,
         profilesResult,
         mediaResult,
@@ -322,6 +355,64 @@ export default function BookingsPage() {
       setLoading(false)
     }
   }, [])
+
+  // Load available rooms for exchange (same branch, ready status)
+  const loadAvailableRooms = useCallback(async (branchId, excludeRoomId) => {
+    setAvailableRoomsLoading(true)
+    try {
+      const orgDb = await db()
+      const { data, error } = await orgDb
+        .from('rooms')
+        .select('room_id, branch_id, current_status')
+        .eq('branch_id', branchId)
+        .eq('current_status', 'ready')
+        .neq('room_id', excludeRoomId)
+      if (error) throw error
+      setAvailableRooms(data || [])
+    } catch (err) {
+      console.error('Failed to load available rooms:', err)
+    } finally {
+      setAvailableRoomsLoading(false)
+    }
+  }, [])
+
+  // Open exchange modal
+  const openExchangeModal = useCallback((booking) => {
+    if (booking.checked_out_at) return // Don't allow exchange for checked-out guests
+    setExchangeModal(booking)
+    loadAvailableRooms(booking.room?.branch_id || booking.room?.branch_id, booking.room_id || booking.room?.room_id)
+  }, [])
+
+  const closeExchangeModal = useCallback(() => {
+    setExchangeModal(null)
+    setExchangeError('')
+    setAvailableRooms([])
+  }, [])
+
+  // Handle room exchange
+  const handleExchangeRoom = useCallback(async () => {
+    if (!exchangeModal) return
+    setExchangeLoading(true)
+    setExchangeError('')
+
+    const { error } = await supabase.rpc('exchange_room', {
+      p_check_in_id: exchangeModal.id,
+      p_new_room_id: exchangeModal.newRoomId,
+      p_reason: exchangeModal.reason,
+      p_note: exchangeModal.note,
+      p_rate_difference: exchangeModal.rateDifference,
+    })
+
+    if (error) {
+      setExchangeError(friendlyError(error))
+      setExchangeLoading(false)
+      return
+    }
+
+    // Success - close modal and refresh bookings
+    setExchangeModal(null)
+    window.location.reload()
+  }, [exchangeModal])
 
   useEffect(() => {
     loadBookings()
@@ -378,120 +469,112 @@ export default function BookingsPage() {
     }
   }
 
-  return (
-    <section className="content-page bookings-page">
-      <PageHeader
-        eyebrow="Operations"
-        title="Bookings"
-        subtitle="Guest check-in records, stay details, payment information, and actual checkout times."
+  // Build content for each tab
+  const roomsContent = (
+    <>
+      <DataTable
+        columns={columns}
+        rows={roomPagination.visible(visibleRooms)}
+        rowKey={(room) => `${room.branch_id}:${room.room_id}`}
+        sortBy={sortBy}
+        sortDir={sortDir}
+        onSort={handleSort}
+        emptyTitle="No rooms match your filters"
+        emptyDescription="Try clearing the search query or selecting All Branches."
       />
-
-      <div className="bookings-stats" aria-label="Booking totals">
-        <div>
-          <span>Total bookings</span>
-          <strong>{bookings.length}</strong>
-        </div>
-        <div>
-          <span>Currently in house</span>
-          <strong>{inHouseCount}</strong>
-        </div>
-        <div>
-          <span>Checked out</span>
-          <strong>{checkedOutCount}</strong>
-        </div>
-      </div>
-
-      <div className="bookings-toolbar">
-        <label className="search-field">
-          <span className="sr-only">Search bookings</span>
-          <input
-            type="search"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search guest, registration, NIC, phone or room"
-          />
-        </label>
-        <label>
-          <span>From</span>
-          <DateInput
-            value={fromDate}
-            onChange={setFromDate}
-          />
-        </label>
-        <label>
-          <span>To</span>
-          <DateInput value={toDate} onChange={setToDate} />
-        </label>
-        <label>
-          <span>Status</span>
-          <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
-            <option value="all">All bookings</option>
-            <option value="in_house">In house</option>
-            <option value="checked_out">Checked out</option>
-          </select>
-        </label>
-      </div>
-
-      <div className="bookings-export-row">
-        <p>
-          {hasActiveFilters
-            ? `Exporting ${filteredBookings.length} matching bookings`
-            : `Exporting all ${bookings.length} bookings`}
-        </p>
-        <button
-          type="button"
-          className="primary-button"
-          onClick={exportBookings}
-          disabled={
-            loading || Boolean(error) || invalidDateRange || exporting || !filteredBookings.length
-          }
-        >
-          {exporting ? 'Preparing Excel...' : 'Export to Excel'}
-        </button>
-      </div>
-      {exportFeedback ? (
-        <p
-          className={`bookings-export-feedback ${exportFeedback.startsWith('Exported ') ? 'is-success' : 'is-error'}`}
-          role={exportFeedback.startsWith('Exported ') ? 'status' : 'alert'}
-        >
-          {exportFeedback}
-        </p>
-      ) : null}
-
-      {invalidDateRange ? (
-        <p className="page-subtitle" role="alert">
-          The From date must be on or before the To date.
-        </p>
-      ) : error ? (
-        <EmptyState title="Could not load bookings" description={error} tone="error" />
-      ) : loading ? (
-        <p className="page-subtitle bookings-loading" role="status">
-          Loading bookings...
-        </p>
-      ) : filteredBookings.length ? (
-        <>
-          <div className="booking-list" aria-live="polite">
-            {pagination.visible(filteredBookings).map((booking) => (
-              <BookingCard
-                key={booking.id}
-                booking={booking}
-                namesById={namesById}
-                mediaById={mediaById}
-              />
-            ))}
-          </div>
-          <LoadMoreButton remaining={pagination.remaining} onClick={pagination.showMore} />
-        </>
-      ) : (
-        <EmptyState
-          title={bookings.length ? 'No bookings match these filters' : 'No bookings yet'}
-          description={
-            bookings.length
-              ? 'Try adjusting the search or date/status filters.'
-              : 'Completed guest check-ins will appear here.'
-          }
-        />
-      )}
-    </section>
+      <LoadMoreButton
+        remaining={roomPagination.remaining}
+        onClick={roomPagination.showMore}
+      />
+    </>
   )
-}
+
+  const requestsContent = changeRequestsLoading ? (
+    <div className="page-state-inline">Loading room change requests...</div>
+  ) : changeRequestsError ? (
+    <EmptyState
+      tone="error"
+      title="Could not load room change requests"
+      description={changeRequestsError}
+      action={<button type="button" className="secondary-button" onClick={loadChangeRequests}>Retry</button>}
+    />
+  ) : changeRequests.length === 0 ? (
+    <EmptyState
+      title="No room change requests"
+      description="No pending, approved, or rejected room change requests."
+    />
+  ) : (
+    <div className="template-grid" style={{ gridTemplateColumns: '1fr' }}>
+      {changeRequests.map((req) => (
+        <article className="template-card" key={req.id}>
+          <div className="template-card-heading">
+            <div>
+              <h3>Room Change Request</h3>
+              <p>{req.original_room_id} → {req.requested_room_id}</p>
+            </div>
+            <span className="count-badge" style={getStatusBadgeStyle(req.status)}>
+              {req.status}
+            </span>
+          </div>
+          <div style={{ marginTop: 12, display: 'grid', gap: 8, fontSize: 13, color: 'var(--color-text-secondary)' }}>
+            <div><strong>Guest:</strong> {req.guest_name}</div>
+            <div><strong>From Room:</strong> {req.original_room_id}</div>
+            <div><strong>To Room:</strong> {req.requested_room_id}</div>
+            {req.reason && <div><strong>Reason:</strong> {req.reason}</div>}
+            <div><strong>Requested:</strong> {formatDateTime(req.requested_at)}</div>
+            {req.processed_at && <div><strong>Processed:</strong> {formatDateTime(req.processed_at)}</div>}
+            {req.processed_by && <div><strong>Processed by:</strong> {req.processed_by}</div>}
+          </div>
+          <div className="card-actions">
+            {req.status === 'pending' && (
+              <>
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={async () => {
+                    const { error } = await supabase.rpc('approve_room_change', {
+                      p_org_id: profile?.org_id,
+                      p_request_id: req.id,
+                      p_user_id: profile?.id,
+                    })
+                    if (error) {
+                      toast(friendlyError(error), { tone: 'error' })
+                    } else {
+                      toast('Room change approved. Cleaner assigned.', { tone: 'success' })
+                      await loadChangeRequests()
+                    }
+                  }}
+                  disabled={saving}
+                >
+                  Approve
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button danger"
+                  onClick={async () => {
+                    const { error } = await supabase.rpc('reject_room_change', {
+                      p_org_id: profile?.org_id,
+                      p_request_id: req.id,
+                      p_user_id: profile?.id,
+                    })
+                    if (error) {
+                      toast(friendlyError(error), { tone: 'error' })
+                    } else {
+                      toast('Room change rejected.', { tone: 'warning' })
+                      await loadChangeRequests()
+                    }
+                  }}
+                  disabled={saving}
+                >
+                  Reject
+                </button>
+              </>
+            )}
+          </div>
+        </article>
+      ))}
+    </div>
+  )
+
+  
+  }

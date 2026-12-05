@@ -11,7 +11,7 @@ import StatusBadge from '../components/ui/StatusBadge'
 import TaskDetailsDrawer from '../components/ui/TaskDetailsDrawer'
 import TimeField from '../components/ui/TimeField'
 import TemplatesManager from '../components/tasks/TemplatesManager'
-import { formatDate, formatDateTime, formatDuration } from '../lib/format'
+import { formatDate } from '../lib/format'
 
 function today() {
   return new Date().toISOString().slice(0, 10)
@@ -47,7 +47,7 @@ function emptyDraft() {
 
 export default function DailyTasksPage() {
   const [searchParams, setSearchParams] = useSearchParams()
-  const activeView = searchParams.get('view') === 'templates' ? 'templates' : searchParams.get('view') === 'attendance' ? 'attendance' : 'assign'
+  const activeView = searchParams.get('view') === 'templates' ? 'templates' : 'assign'
   const { revision } = useDataRefresh()
   const confirm = useConfirm()
   const [assignments, setAssignments] = useState([])
@@ -82,9 +82,6 @@ export default function DailyTasksPage() {
   const [taskViewMode, setTaskViewMode] = useState('cards')
   const [formError, setFormError] = useState('')
   const [schemaReady, setSchemaReady] = useState(true)
-  const [attendanceLoading, setAttendanceLoading] = useState(false)
-  const [attendanceError, setAttendanceError] = useState('')
-  const [attendanceData, setAttendanceData] = useState([])
 
   const visibleAssignments = useMemo(() => {
     const term = assignmentSearch.trim().toLowerCase()
@@ -144,35 +141,6 @@ export default function DailyTasksPage() {
   useEffect(() => {
     loadLookups()
   }, [workDate, revision])
-
-  async function loadAttendance() {
-    setAttendanceLoading(true)
-    setAttendanceError('')
-    try {
-      const orgDb = await db()
-      const { data, error } = await orgDb.rpc('get_attendance', {
-        p_from: workDate,
-        p_to: workDate,
-        p_member_id: null,
-      })
-      if (error) throw error
-      setAttendanceData(data?.records || [])
-    } catch (err) {
-      setAttendanceError(err.message || 'Failed to load attendance')
-    } finally {
-      setAttendanceLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    loadLookups()
-  }, [workDate, revision])
-
-  useEffect(() => {
-    if (activeView === 'attendance') {
-      loadAttendance()
-    }
-  }, [activeView, workDate, revision])
 
   async function openTasks(assignment) {
     setSelectedAssignment(assignment)
@@ -589,7 +557,7 @@ export default function DailyTasksPage() {
           role="tab"
           aria-selected={activeView === 'assign'}
           className={`segmented-tab ${activeView === 'assign' ? 'active' : ''}`}
-          onClick={() => setSearchParams({ ...Object.fromEntries(searchParams), view: 'assign' })}
+          onClick={() => setView('assign')}
         >
           Assign tasks
         </button>
@@ -598,71 +566,14 @@ export default function DailyTasksPage() {
           role="tab"
           aria-selected={activeView === 'templates'}
           className={`segmented-tab ${activeView === 'templates' ? 'active' : ''}`}
-          onClick={() => setSearchParams({ ...Object.fromEntries(searchParams), view: 'templates' })}
+          onClick={() => setView('templates')}
         >
           Templates
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeView === 'attendance'}
-          className={`segmented-tab ${activeView === 'attendance' ? 'active' : ''}`}
-          onClick={() => setSearchParams({ ...Object.fromEntries(searchParams), view: 'attendance' })}
-        >
-          Attendance
         </button>
       </div>
 
       {activeView === 'templates' ? (
         <TemplatesManager embedded onTemplatesChanged={loadLookups} />
-      ) : activeView === 'attendance' ? (
-        <>
-          {attendanceLoading ? (
-            <div className="page-state-inline">Loading attendance...</div>
-          ) : attendanceError ? (
-            <EmptyState
-              tone="error"
-              title="Could not load attendance"
-              description={attendanceError}
-              action={<button type="button" className="secondary-button" onClick={loadAttendance}>Retry</button>}
-            />
-          ) : (
-            <div className="attendance-view">
-              <div className="attendance-header">
-                <h3>Staff Attendance for {formatDate(workDate)}</h3>
-                <button type="button" className="secondary-button" onClick={loadAttendance} disabled={attendanceLoading}>
-                  {attendanceLoading ? 'Refreshing...' : 'Refresh'}
-                </button>
-              </div>
-              {(attendanceData.length === 0 ? (
-                <EmptyState
-                  title="No attendance records"
-                  description="No staff have checked in for this date."
-                />
-              ) : (
-                <DataTable
-                  columns={[
-                    { key: 'member_name', label: 'Staff', render: (row) => <strong>{row.full_name || 'Unknown'}</strong> },
-                    { key: 'role', label: 'Role', sortable: true },
-                    { key: 'check_in_at', label: 'Check In', sortable: true, render: (row) => row.check_in_at ? formatDateTime(row.check_in_at) : '—' },
-                    { key: 'check_out_at', label: 'Check Out', sortable: true, render: (row) => row.check_out_at ? formatDateTime(row.check_out_at) : '—' },
-                    { key: 'duration', label: 'Duration', sortable: true, render: (row) => row.duration_seconds ? formatDuration(row.duration_seconds) : '—' },
-                    { key: 'status', label: 'Status', render: (row) => (
-                      <StatusBadge
-                        status={row.check_out_at ? 'completed' : row.check_in_at ? 'in_progress' : 'pending'}
-                        label={row.check_out_at ? 'Completed' : row.check_in_at ? 'Working' : 'Not checked in'}
-                      />
-                    )},
-                  ]
-                  rows={attendanceData}
-                  rowKey={(row) => row.id}
-                  emptyTitle="No attendance records"
-                  emptyDescription="No staff have checked in for this date."
-                />
-              )}
-            </>
-          )}
-        </>
       ) : (
         <>
       {!schemaReady && (

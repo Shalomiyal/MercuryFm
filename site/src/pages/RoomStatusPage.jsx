@@ -1066,45 +1066,6 @@ export default function RoomStatusPage() {
             <StatCard label="Needs Attention" value={checkoutCount} sublabel="Checked out" tone="info" />
           </div>
 
-          {/* Tab Navigation: Rooms / Room Change Requests */}
-          <div className="toolbar" style={{ marginBottom: 16, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-            <div style={{ display: 'flex', gap: 4, background: 'var(--color-surface-subtle)', padding: 4, borderRadius: 8 }}>
-              <button
-                type="button"
-                className={`secondary-button ${rcrTab === 'rooms' ? 'primary-button' : ''}`}
-                style={{ borderRadius: 6, fontSize: 13 }}
-                onClick={() => setRcrTab('rooms')}
-              >
-                Rooms
-              </button>
-              <button
-                type="button"
-                className={`secondary-button ${rcrTab === 'requests' ? 'primary-button' : ''}`}
-                style={{ borderRadius: 6, fontSize: 13 }}
-                onClick={() => setRcrTab('requests')}
-                disabled={!canManageStatus}
-              >
-                Room Change Requests
-                {canManageStatus && (
-                  <span className="count-badge" style={{ marginLeft: 6 }}>
-                    {changeRequests.filter((r) => r.status === 'pending').length}
-                  </span>
-                )}
-              </button>
-            </div>
-            {rcrTab === 'requests' && (
-              <button
-                type="button"
-                className="secondary-button"
-                style={{ marginLeft: 'auto' }}
-                onClick={loadChangeRequests}
-                disabled={changeRequestsLoading}
-              >
-                {changeRequestsLoading ? 'Refreshing...' : 'Refresh'}
-              </button>
-            )}
-          </div>
-
           <div className="toolbar" style={{ marginBottom: 16 }}>
             <label className="search-field">
               <span className="sr-only">Search rooms</span>
@@ -1147,8 +1108,6 @@ export default function RoomStatusPage() {
               description={error}
               action={<button type="button" className="secondary-button" onClick={loadRooms}>Retry</button>}
             />
-          ) : rcrTab === 'requests' ? (
-            requestsContent
           ) : (
             roomsContent
           )}

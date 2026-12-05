@@ -104,34 +104,16 @@ export function AuthProvider({ children }) {
   const [pageAccessLoading, setPageAccessLoading] = useState(false)
   const [pageAccessError, setPageAccessError] = useState(false)
   const [loading, setLoading] = useState(true)
-  const initialLoadCompleteRef = useRef(false)
-  const currentUserIdRef = useRef(null)
+  const lastUserIdRef = useRef(null)
 
   useEffect(() => {
     let active = true
 
-    async function applySession(nextSession, event) {
+    async function applySession(nextSession) {
       if (!active) return
-
-      const nextUserId = nextSession?.user?.id ?? null
-      const isTokenRefresh = event === 'TOKEN_REFRESHED'
-      const isSameUser = nextUserId !== null && nextUserId === currentUserIdRef.current
-
-      if (isTokenRefresh || isSameUser) {
-        if (nextSession) {
-          setSession(nextSession)
-        }
-        if (!initialLoadCompleteRef.current) {
-          setLoading(false)
-          initialLoadCompleteRef.current = true
-        }
-        return
-      }
-
+      lastUserIdRef.current = nextSession?.user?.id ?? null
       clearTenantCache()
       setSession(nextSession)
-      currentUserIdRef.current = nextUserId
-
       if (!nextSession) {
         setProfile(null)
         setSchemaName(null)
@@ -139,12 +121,10 @@ export function AuthProvider({ children }) {
         setPageAccessLoading(false)
         setPageAccessError(false)
         setLoading(false)
-        initialLoadCompleteRef.current = true
         return
       }
 
-      const shouldShowLoader = !initialLoadCompleteRef.current
-      if (shouldShowLoader) setLoading(true)
+      setLoading(true)
       setPages([])
       setPageAccessError(false)
       setPageAccessLoading(true)
@@ -167,17 +147,23 @@ export function AuthProvider({ children }) {
         }
         if (active) {
           setPageAccessLoading(false)
-          if (shouldShowLoader) {
-            setLoading(false)
-            initialLoadCompleteRef.current = true
-          }
+          setLoading(false)
         }
       }
     }
 
-    supabase.auth.getSession().then(({ data }) => applySession(data.session, 'INITIAL_SESSION'))
+    supabase.auth.getSession().then(({ data }) => applySession(data.session))
     const { data: subscription } = supabase.auth.onAuthStateChange(
-      (event, nextSession) => applySession(nextSession, event),
+      (event, nextSession) => {
+        if (
+          event === 'TOKEN_REFRESHED' ||
+          event === 'INITIAL_SESSION' ||
+          (event === 'SIGNED_IN' && nextSession?.user?.id === lastUserIdRef.current && lastUserIdRef.current)
+        ) {
+          return
+        }
+        applySession(nextSession)
+      },
     )
 
     return () => {
@@ -240,9 +226,11 @@ export function AuthProvider({ children }) {
     }
   }, [profile])
 
-  const pageKeys = useMemo(() => new Set(pages.map((page) => page.key)), [pages])
+  // Removed the focus event listener that was calling refreshPageAccess on every focus
+  // This was causing unnecessary reloads when switching tabs
+  // Page access is now refreshed only when needed via explicit user action or DataRefreshContext
 
-  const initialLoadComplete = initialLoadCompleteRef.current
+  const pageKeys = useMemo(() => new Set(pages.map((page) => page.key)), [pages])
 
   const value = useMemo(
     () => ({
@@ -250,7 +238,6 @@ export function AuthProvider({ children }) {
       profile,
       setProfile,
       loading,
-      initialLoadComplete,
       schemaName,
       pages,
       pageKeys,
@@ -278,7 +265,6 @@ export function AuthProvider({ children }) {
       profile,
       schemaName,
       loading,
-      initialLoadComplete,
       pages,
       pageKeys,
       pageAccessLoading,

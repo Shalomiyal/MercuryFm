@@ -62,6 +62,25 @@ export function DataRefreshProvider({ children }) {
     }
   }, [authLoading, schemaName, profile?.id, bump])
 
+  useEffect(() => {
+    let debounceTimer = null
+    function onVisibilityChange() {
+      if (!document.hidden) {
+        // Debounce: only refresh if tab was hidden for more than 2 seconds
+        // This prevents rapid refreshes when rapidly switching tabs
+        if (debounceTimer) clearTimeout(debounceTimer)
+        debounceTimer = setTimeout(() => {
+          if (!document.hidden) refreshIfStale()
+        }, 2000)
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      if (debounceTimer) clearTimeout(debounceTimer)
+    }
+  }, [refreshIfStale])
+
   const value = useMemo(
     () => ({ revision, lastUpdated, refreshing, refresh, refreshIfStale }),
     [revision, lastUpdated, refreshing, refresh, refreshIfStale],

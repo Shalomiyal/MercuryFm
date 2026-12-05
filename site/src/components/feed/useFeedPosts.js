@@ -196,6 +196,8 @@ export function useFeedPosts({ workDate, allDates = false, schemaName, revision 
   const [loadingMore, setLoadingMore] = useState(false)
   const [isMock, setIsMock] = useState(false)
   const oldestTsRef = useRef(null)
+  const postsRef = useRef(posts)
+  postsRef.current = posts
   const channelRef = useRef(null)
   const pollTimerRef = useRef(null)
 
@@ -476,7 +478,7 @@ export function useFeedPosts({ workDate, allDates = false, schemaName, revision 
   }, [workDate, allDates, schemaName])
 
   const load = useCallback(async () => {
-    setLoading(true)
+    if (postsRef.current.length === 0) setLoading(true)
     setError('')
     try {
       const { items, hasNext, oldestStarted } = await fetchPage()

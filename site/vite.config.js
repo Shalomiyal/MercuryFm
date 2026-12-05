@@ -144,6 +144,16 @@ export default defineConfig(({ mode }) => {
   Object.assign(process.env, env)
   return {
     plugins: [react(), tailwindcss(), localApiPlugin()],
+    resolve: {
+      extensions: ['.js', '.jsx', '.ts', '.tsx', '.json'],
+      alias: {
+        '@lib': path.resolve(rootDir, 'src/lib'),
+        '@contexts': path.resolve(rootDir, 'src/contexts'),
+        '@hooks': path.resolve(rootDir, 'src/hooks'),
+        '@components': path.resolve(rootDir, 'src/components'),
+        '@pages': path.resolve(rootDir, 'src/pages'),
+      },
+    },
     build: {
       rollupOptions: {
         output: {

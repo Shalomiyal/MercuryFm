@@ -634,7 +634,7 @@ export default function DailyTasksPage() {
                   {attendanceLoading ? 'Refreshing...' : 'Refresh'}
                 </button>
               </div>
-              {attendanceData.length === 0 ? (
+              {(attendanceData.length === 0 ? (
                 <EmptyState
                   title="No attendance records"
                   description="No staff have checked in for this date."

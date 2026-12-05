@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react'
 import { supabase } from '../lib/supabase'
@@ -103,14 +104,34 @@ export function AuthProvider({ children }) {
   const [pageAccessLoading, setPageAccessLoading] = useState(false)
   const [pageAccessError, setPageAccessError] = useState(false)
   const [loading, setLoading] = useState(true)
+  const initialLoadCompleteRef = useRef(false)
+  const currentUserIdRef = useRef(null)
 
   useEffect(() => {
     let active = true
 
-    async function applySession(nextSession) {
+    async function applySession(nextSession, event) {
       if (!active) return
+
+      const nextUserId = nextSession?.user?.id ?? null
+      const isTokenRefresh = event === 'TOKEN_REFRESHED'
+      const isSameUser = nextUserId !== null && nextUserId === currentUserIdRef.current
+
+      if (isTokenRefresh || isSameUser) {
+        if (nextSession) {
+          setSession(nextSession)
+        }
+        if (!initialLoadCompleteRef.current) {
+          setLoading(false)
+          initialLoadCompleteRef.current = true
+        }
+        return
+      }
+
       clearTenantCache()
       setSession(nextSession)
+      currentUserIdRef.current = nextUserId
+
       if (!nextSession) {
         setProfile(null)
         setSchemaName(null)
@@ -118,10 +139,12 @@ export function AuthProvider({ children }) {
         setPageAccessLoading(false)
         setPageAccessError(false)
         setLoading(false)
+        initialLoadCompleteRef.current = true
         return
       }
 
-      setLoading(true)
+      const shouldShowLoader = !initialLoadCompleteRef.current
+      if (shouldShowLoader) setLoading(true)
       setPages([])
       setPageAccessError(false)
       setPageAccessLoading(true)
@@ -144,14 +167,17 @@ export function AuthProvider({ children }) {
         }
         if (active) {
           setPageAccessLoading(false)
-          setLoading(false)
+          if (shouldShowLoader) {
+            setLoading(false)
+            initialLoadCompleteRef.current = true
+          }
         }
       }
     }
 
-    supabase.auth.getSession().then(({ data }) => applySession(data.session))
+    supabase.auth.getSession().then(({ data }) => applySession(data.session, 'INITIAL_SESSION'))
     const { data: subscription } = supabase.auth.onAuthStateChange(
-      (_event, nextSession) => applySession(nextSession),
+      (event, nextSession) => applySession(nextSession, event),
     )
 
     return () => {
@@ -214,15 +240,9 @@ export function AuthProvider({ children }) {
     }
   }, [profile])
 
-  useEffect(() => {
-    const refreshOnFocus = () => {
-      if (!document.hidden) void refreshPageAccess()
-    }
-    window.addEventListener('focus', refreshOnFocus)
-    return () => window.removeEventListener('focus', refreshOnFocus)
-  }, [refreshPageAccess])
-
   const pageKeys = useMemo(() => new Set(pages.map((page) => page.key)), [pages])
+
+  const initialLoadComplete = initialLoadCompleteRef.current
 
   const value = useMemo(
     () => ({
@@ -230,6 +250,7 @@ export function AuthProvider({ children }) {
       profile,
       setProfile,
       loading,
+      initialLoadComplete,
       schemaName,
       pages,
       pageKeys,
@@ -257,6 +278,7 @@ export function AuthProvider({ children }) {
       profile,
       schemaName,
       loading,
+      initialLoadComplete,
       pages,
       pageKeys,
       pageAccessLoading,

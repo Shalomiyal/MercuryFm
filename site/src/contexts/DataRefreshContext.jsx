@@ -62,21 +62,6 @@ export function DataRefreshProvider({ children }) {
     }
   }, [authLoading, schemaName, profile?.id, bump])
 
-  useEffect(() => {
-    function onFocus() {
-      refreshIfStale()
-    }
-    function onVisibilityChange() {
-      if (!document.hidden) refreshIfStale()
-    }
-    window.addEventListener('focus', onFocus)
-    document.addEventListener('visibilitychange', onVisibilityChange)
-    return () => {
-      window.removeEventListener('focus', onFocus)
-      document.removeEventListener('visibilitychange', onVisibilityChange)
-    }
-  }, [refreshIfStale])
-
   const value = useMemo(
     () => ({ revision, lastUpdated, refreshing, refresh, refreshIfStale }),
     [revision, lastUpdated, refreshing, refresh, refreshIfStale],

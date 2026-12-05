@@ -8,6 +8,7 @@ import BrandLogo from './ui/BrandLogo'
 import Breadcrumbs from './ui/Breadcrumbs'
 import Avatar from './ui/Avatar'
 import RouteFallback from './ui/RouteFallback'
+import { useShift, formatTime } from '../hooks/useShift'
 
 function IconDashboard() {
   return (
@@ -147,6 +148,9 @@ export default function AppShell({ role }) {
   const [searchParams, setSearchParams] = useSearchParams()
   const isFeedPage = location.pathname === '/admin/feed'
   const feedSearch = searchParams.get('q') || ''
+  const canCheckIn = profile?.role === 'admin' || profile?.role === 'cleaner'
+  const hideHeaderWidget = location.pathname === '/cleaner/tasks'
+  const shift = useShift({ enabled: canCheckIn && !hideHeaderWidget })
   const [collapsed, setCollapsed] = useState(() => {
     try {
       return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === '1'
@@ -402,6 +406,41 @@ export default function AppShell({ role }) {
                 </datalist>
               </form>
             )}
+
+            {canCheckIn && !hideHeaderWidget ? (
+              <div className="wt-shift-widget" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                {shift.state.status === 'not_checked_in' ? (
+                  <button
+                    type="button"
+                    className="primary-button"
+                    style={{ fontSize: 12, padding: '4px 10px' }}
+                    onClick={shift.checkIn}
+                    disabled={shift.state.loading}
+                  >
+                    {shift.state.loading ? 'Checking in…' : 'Check In'}
+                  </button>
+                ) : shift.state.status === 'checked_in' ? (
+                  <>
+                    <span style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
+                      In {formatTime(shift.state.record?.check_in_at)}
+                    </span>
+                    <button
+                      type="button"
+                      className="secondary-button danger"
+                      style={{ fontSize: 12, padding: '4px 10px' }}
+                      onClick={shift.checkOut}
+                      disabled={shift.state.loading}
+                    >
+                      {shift.state.loading ? 'Checking out…' : 'Check Out'}
+                    </button>
+                  </>
+                ) : shift.state.status === 'checked_out' ? (
+                  <span style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
+                    {formatTime(shift.state.record?.check_in_at)} – {formatTime(shift.state.record?.check_out_at)}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
 
             <DataRefreshBar />
 

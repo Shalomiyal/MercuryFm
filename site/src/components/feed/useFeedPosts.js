@@ -460,6 +460,49 @@ export function useFeedPosts({ workDate, allDates = false, schemaName, revision 
         })
       }
 
+      // Staff attendance events (check-in / check-out) — best effort; table may not exist yet
+      try {
+        let attQuery = orgDb
+          .from('attendance_feed')
+          .select('id, member_id, event_type, event_at, lat, lng')
+          .order('event_at', { ascending: false })
+          .limit(20)
+        if (!allDates && workDate) {
+          attQuery = attQuery
+            .gte('event_at', `${workDate}T00:00:00`)
+            .lte('event_at', `${workDate}T23:59:59.999`)
+        }
+        const { data: attRows } = await attQuery
+        if (attRows && attRows.length) {
+          const attMemberIds = [...new Set(attRows.map((r) => r.member_id).filter(Boolean))]
+          const attNames = {}
+          if (attMemberIds.length) {
+            const { data: attMembers } = await orgDb
+              .from('members')
+              .select('id, full_name')
+              .in('id', attMemberIds)
+            for (const m of attMembers || []) attNames[m.id] = m.full_name
+          }
+          for (const a of attRows) {
+            systemRows.push({
+              itemType: 'system',
+              post_id: `att-${a.id}`,
+              room_id: `att-${a.id}`,
+              status: a.event_type,
+              created_by: a.member_id,
+              updated_by_name: attNames[a.member_id] || 'Staff',
+              created_at: a.event_at,
+              lat: a.lat,
+              lng: a.lng,
+              isAttendance: true,
+              storage_path: null,
+              thumb_path: null,
+              isMock: false,
+            })
+          }
+        }
+      } catch { /* attendance_feed table not provisioned yet */ }
+
       // Sign thumbnail paths for status media
       const thumbPaths = systemRows.map((r) => r.thumb_path).filter(Boolean)
       if (thumbPaths.length > 0) await getSignedUrlsBatch(thumbPaths).catch(() => {})
@@ -572,6 +615,9 @@ export function useFeedPosts({ workDate, allDates = false, schemaName, revision 
           syncLatest()
         })
         .on('postgres_changes', { event: 'INSERT', schema: schemaName, table: 'room_status_history' }, () => {
+          syncLatest()
+        })
+        .on('postgres_changes', { event: 'INSERT', schema: schemaName, table: 'attendance_feed' }, () => {
           syncLatest()
         })
         .subscribe()

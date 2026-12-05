@@ -242,6 +242,43 @@ export default function WorkFeed({ workDate, fullHeight = false }) {
                 }
                 if (item.type === 'system') {
                   const ev = item.event
+                  if (ev.isAttendance) {
+                    const sender = ev.updated_by_name || 'Staff'
+                    const verb = ev.status === 'check_in' ? 'checked in' : 'checked out'
+                    const attTime = ev.created_at ? TIME_FMT.format(new Date(ev.created_at)) : ''
+                    const hasLoc = ev.lat != null && ev.lng != null
+                    const sc = STATUS_COLORS[ev.status] || {
+                      dot: '#0369a1', bg: 'rgba(3,105,161,0.12)', text: '#0369a1', border: 'rgba(3,105,161,0.35)',
+                    }
+                    return (
+                      <article key={item.key} className="feed-bubble">
+                        <div className="feed-avatar" style={{ background: sc.dot }} aria-hidden="true" title={sender}>
+                          {initials(sender)}
+                        </div>
+                        <div className="feed-bubble-body">
+                          <span className="feed-sender" style={{ color: sc.dot }}>{sender}</span>
+                          <div className="feed-meta-line">
+                            {verb}{attTime ? ` at ${attTime}` : ''}
+                          </div>
+                          {hasLoc ? (
+                            <a
+                              className="feed-map-link"
+                              href={`https://maps.google.com/?q=${ev.lat},${ev.lng}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              📍 View on map
+                            </a>
+                          ) : (
+                            <div className="feed-meta-line">Location unavailable</div>
+                          )}
+                          {attTime && (
+                            <time className="feed-timestamp" dateTime={ev.created_at}>{attTime}</time>
+                          )}
+                        </div>
+                      </article>
+                    )
+                  }
                   const sender = ev.updated_by_name || 'Admin'
                   const statusText = STATUS_LABELS[ev.status] || ev.status || 'Updated'
                   const roomLabel = ev.room_id ? `Room ${ev.room_id}` : 'Room'

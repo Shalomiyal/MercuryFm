@@ -771,6 +771,7 @@ export default function BookingsPage() {
           </div>
         </div>
 
+        {activeTab === 'bookings' && (
         <div className="bookings-toolbar">
           <label className="search-field">
             <span className="sr-only">Search bookings</span>
@@ -803,6 +804,7 @@ export default function BookingsPage() {
             </label>
           )}
         </div>
+        )}
 
         {activeTab === 'bookings' && (
         <div className="bookings-export-row">

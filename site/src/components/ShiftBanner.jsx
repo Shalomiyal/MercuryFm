@@ -39,9 +39,9 @@ export default function ShiftBanner({
 
   if (state.status === 'not_checked_in') {
     return (
-      <div className={`shift-banner shift-banner-not-checked-in ${className}`}>
-        <div className="shift-banner-content">
-          <div className="shift-banner-icon">🕐</div>
+      <div className={`shift-banner shift-banner-card ${className}`}>
+        <div className="shift-banner-row">
+          <span className="shift-banner-badge" aria-hidden="true">🕐</span>
           <div className="shift-banner-text">
             <strong>Not checked in</strong>
             <span>Start your shift to begin tracking</span>
@@ -65,28 +65,20 @@ export default function ShiftBanner({
     const hasLocation = record.check_in_lat != null && record.check_in_lng != null
 
     return (
-      <div className={`shift-banner shift-banner-checked-in ${className}`}>
-        <div className="shift-banner-content">
-          <div className="shift-banner-icon">✅</div>
+      <div className={`shift-banner shift-banner-card ${className}`}>
+        <div className="shift-banner-row">
+          <span className="shift-banner-badge shift-banner-badge-green" aria-hidden="true">●</span>
           <div className="shift-banner-text">
-            <strong>Checked in at {checkInTime}{hasLocation ? ' 📍' : ''}</strong>
+            <strong>On shift</strong>
+            <span>Since {checkInTime}</span>
           </div>
         </div>
-        <div className="shift-banner-details">
-          {gpsNote && (
-            <span className="shift-banner-gps-note">⚠ {gpsNote}</span>
-          )}
-          {hasLocation && (
-            <a
-              href={mapsLink(record.check_in_lat, record.check_in_lng)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="shift-banner-map-link"
-            >
-              📍 View on map
-            </a>
-          )}
-        </div>
+        {gpsNote && <span className="shift-banner-gps-note">⚠ {gpsNote}</span>}
+        {hasLocation && (
+          <a href={mapsLink(record.check_in_lat, record.check_in_lng)} target="_blank" rel="noopener noreferrer" className="shift-banner-map-link">
+            View on map
+          </a>
+        )}
         <button
           type="button"
           className="secondary-button danger shift-banner-action"

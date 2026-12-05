@@ -5518,3 +5518,151 @@ body {
     padding: 14px 12px 24px;
   }
 }
+
+/* cleaner mobile polish */
+.cleaner-task-grid{display:grid;gap:12px;grid-template-columns:1fr}@media(min-width:768px){.cleaner-task-grid{grid-template-columns:repeat(2,1fr)}}@media(min-width:1024px){.cleaner-task-grid{grid-template-columns:repeat(3,1fr)}}
+
+.cleaner-filter-row{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none}.cleaner-filter-row::-webkit-scrollbar{display:none}.cleaner-filter-chip{min-height:40px;white-space:nowrap}.cleaner-page{padding:16px;padding-bottom:calc(64px + env(safe-area-inset-bottom))}
+@media(min-width:768px){.cleaner-page{padding:24px}}
+
+/* ===== Shift banner ===== */
+.shift-banner{box-sizing:border-box;width:100%;margin:16px 0;padding:16px;border-radius:16px;border:1px solid color-mix(in srgb,currentColor 14%,transparent);background:color-mix(in srgb,currentColor 5%,transparent);display:flex;flex-direction:column;gap:14px}
+.shift-banner-row,.shift-banner-content{display:flex;align-items:center;gap:12px}
+.shift-banner-badge,.shift-banner-icon{flex:0 0 auto;width:40px;height:40px;border-radius:999px;display:grid;place-items:center;font-size:18px;line-height:1;background:color-mix(in srgb,currentColor 10%,transparent)}
+.shift-banner-badge-green{color:#22c55e;background:color-mix(in srgb,#22c55e 18%,transparent)}
+.shift-banner-text{min-width:0;display:flex;flex-direction:column;gap:2px;font-size:15px;line-height:1.4}
+.shift-banner-text strong{font-size:16px;font-weight:700}
+.shift-banner-details{display:flex;flex-wrap:wrap;gap:8px}
+.shift-banner-map-link{display:inline-flex;align-items:center;min-height:36px;padding:0 12px;border-radius:999px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);font-size:13px;font-weight:600;text-decoration:none;color:inherit}
+.shift-banner-gps-note{display:inline-block;font-size:12px;line-height:1.4;opacity:.75}
+.shift-banner .shift-banner-action{width:100%;min-height:48px;border-radius:12px;font-size:15px;font-weight:700;justify-content:center}
+.shift-banner-checked-out .shift-banner-action.primary-button{background:transparent;color:inherit;border:1px solid color-mix(in srgb,currentColor 28%,transparent);box-shadow:none}
+.shift-banner-loading{font-size:14px;opacity:.7}
+.shift-banner-error{border-color:color-mix(in srgb,#ef4444 45%,transparent);background:color-mix(in srgb,#ef4444 10%,transparent)}
+.shift-banner-error-content{display:flex;align-items:center;gap:10px}
+.shift-banner-error-detail{margin:0;font-size:13px;opacity:.85}
+@media(min-width:640px){.shift-banner{max-width:560px}}
+
+
+/* ===== Shift banner ===== */
+.shift-banner {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 16px 0;
+  padding: 16px;
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.shift-banner-row,
+.shift-banner-content {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.shift-banner-badge,
+.shift-banner-icon {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+  line-height: 1;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.shift-banner-badge-green {
+  color: #22c55e;
+  background: color-mix(in srgb, #22c55e 18%, transparent);
+}
+
+.shift-banner-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.shift-banner-text strong {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.shift-banner-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.shift-banner-map-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  color: inherit;
+}
+
+.shift-banner-gps-note {
+  display: inline-block;
+  font-size: 12px;
+  line-height: 1.4;
+  opacity: 0.75;
+}
+
+/* Full-width, thumb-friendly buttons */
+.shift-banner .shift-banner-action {
+  width: 100%;
+  min-height: 48px;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 700;
+  justify-content: center;
+}
+
+/* "Start New Shift" is a secondary action: outlined, not loud */
+.shift-banner-checked-out .shift-banner-action.primary-button {
+  background: transparent;
+  color: inherit;
+  border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+  box-shadow: none;
+}
+
+.shift-banner-loading {
+  font-size: 14px;
+  opacity: 0.7;
+}
+
+.shift-banner-error {
+  border-color: color-mix(in srgb, #ef4444 45%, transparent);
+  background: color-mix(in srgb, #ef4444 10%, transparent);
+}
+
+.shift-banner-error-content {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.shift-banner-error-detail {
+  margin: 0;
+  font-size: 13px;
+  opacity: 0.85;
+}
+
+@media (min-width: 640px) {
+  .shift-banner { max-width: 560px; }
+}

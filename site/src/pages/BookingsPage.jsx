@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { supabase } from '@lib/supabase'
-import { useAuth } from '@contexts/AuthContext'
-import { useDataRefresh } from '@contexts/DataRefreshContext'
-import { usePagination } from '@hooks/usePagination'
-import CleanerMediaPreview from '@components/ui/CleanerMediaPreview'
-import DataTable from '@components/ui/DataTable'
-import DateInput from '@components/ui/DateInput'
-import EmptyState from '@components/ui/EmptyState'
-import LoadMoreButton from '@components/ui/LoadMoreButton'
-import PageHeader from '@components/ui/PageHeader'
-import StatusBadge from '@components/ui/StatusBadge'
-import { useToast } from '@components/ui/ToastProvider'
-import { downloadBookingsWorkbook } from '@lib/excel'
-import { formatDateTime, formatPayment, friendlyError } from '@lib/format'
+import { db } from '../lib/db'
+import { supabase } from '../lib/supabase'
+import { useAuth } from '../contexts/AuthContext'
+import { useDataRefresh } from '../contexts/DataRefreshContext'
+import { usePagination } from '../hooks/usePagination'
+import CleanerMediaPreview from '../components/ui/CleanerMediaPreview'
+import DataTable from '../components/ui/DataTable'
+import DateInput from '../components/ui/DateInput'
+import EmptyState from '../components/ui/EmptyState'
+import LoadMoreButton from '../components/ui/LoadMoreButton'
+import PageHeader from '../components/ui/PageHeader'
+import StatusBadge from '../components/ui/StatusBadge'
+import { useToast } from '../components/ui/ToastProvider'
+import { downloadBookingsWorkbook } from '../lib/excel'
+import { formatDateTime, formatPayment, friendlyError } from '../lib/format'
 
 const PAGE_SIZE = 200
 const DISPLAY_PAGE_SIZE = 12
@@ -22,6 +23,27 @@ const BOOKING_DATE_FORMAT = new Intl.DateTimeFormat('en-CA', {
   month: '2-digit',
   day: '2-digit',
 })
+
+function getStatusBadgeStyle(status) {
+  const styles = {
+    pending: {
+      background: 'var(--color-warning-bg, #fffbeb)',
+      color: 'var(--color-warning, #b45309)',
+      borderColor: 'var(--color-warning-border, #fde68a)'
+    },
+    approved: {
+      background: 'var(--color-success-bg, #ecfdf5)',
+      color: 'var(--color-success, #059669)',
+      borderColor: 'var(--color-success-border, #bbf7d0)'
+    },
+    rejected: {
+      background: 'var(--color-error-bg, #fef2f2)',
+      color: 'var(--color-error, #dc2626)',
+      borderColor: 'var(--color-error-border, #fecaca)'
+    }
+  }
+  return styles[status] || styles.pending
+}
 
 async function fetchCheckIns(orgDb) {
   const rows = []
@@ -238,6 +260,15 @@ export default function BookingsPage() {
   const [exporting, setExporting] = useState(false)
   const [exportFeedback, setExportFeedback] = useState('')
 
+  // Rooms tab state
+  const [rooms, setRooms] = useState([])
+  const [branches, setBranches] = useState([])
+  const [roomSearch, setRoomSearch] = useState('')
+  const [branch, setBranch] = useState('all')
+  const [roomStatusFilter, setRoomStatusFilter] = useState('all')
+  const [sortBy, setSortBy] = useState('room_id')
+  const [sortDir, setSortDir] = useState('asc')
+
   // Exchange room modal state
   const [exchangeModal, setExchangeModal] = useState(null)
   const [exchangeLoading, setExchangeLoading] = useState(false)
@@ -251,6 +282,60 @@ export default function BookingsPage() {
   const [changeRequestsError, setChangeRequestsError] = useState('')
 
   const isAdmin = profile?.role === 'org_admin' || profile?.role === 'admin'
+
+  const { toast } = useToast()
+  const [saving, setSaving] = useState(false)
+
+  const columns = useMemo(() => [
+    { key: 'room_id', label: 'Room', sortable: true },
+    { key: 'branch_id', label: 'Branch', sortable: true },
+    { key: 'current_status', label: 'Status', sortable: true },
+  ], [])
+
+  const handleSort = useCallback((key) => {
+    if (sortBy === key) {
+      setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'))
+    } else {
+      setSortBy(key)
+      setSortDir('asc')
+    }
+  }, [sortBy])
+
+  const visibleRooms = useMemo(() => {
+    let result = rooms.filter((room) => {
+      if (branch !== 'all' && room.branch_id !== branch) return false
+      if (roomStatusFilter !== 'all' && room.current_status !== roomStatusFilter) return false
+      if (roomSearch) {
+        const term = roomSearch.toLowerCase()
+        const roomId = (room.room_id || '').toLowerCase()
+        const branchId = (room.branch_id || '').toLowerCase()
+        if (!roomId.includes(term) && !branchId.includes(term)) return false
+      }
+      return true
+    })
+
+    result.sort((a, b) => {
+      const aVal = a[sortBy]
+      const bVal = b[sortBy]
+      if (aVal === bVal) return 0
+      const comparison = aVal > bVal ? 1 : -1
+      return sortDir === 'asc' ? comparison : -comparison
+    })
+
+    return result
+  }, [rooms, branch, roomStatusFilter, roomSearch, sortBy, sortDir])
+
+  const roomPagination = useMemo(() => {
+    const totalPages = Math.ceil(visibleRooms.length / DISPLAY_PAGE_SIZE)
+    return { 
+      page: 0, 
+      pageSize: DISPLAY_PAGE_SIZE, 
+      totalPages,
+      get remaining() { return Math.max(0, visibleRooms.length - DISPLAY_PAGE_SIZE); },
+      showMore: () => {},
+      visible: (rooms) => rooms.slice(0, DISPLAY_PAGE_SIZE)
+    }
+  }, [visibleRooms.length])
 
   const [activeTab, setActiveTab] = useState('bookings')
 
@@ -330,6 +415,8 @@ export default function BookingsPage() {
       ])
       const mediaRows = new Map((mediaResult.data || []).map((media) => [String(media.id), media]))
 
+      setRooms(roomsResult.data || [])
+      setBranches(branchesResult.data || [])
       setBookings(
         checkInRows.map((row) => ({
           ...row,
@@ -409,10 +496,37 @@ export default function BookingsPage() {
       return
     }
 
-    // Success - close modal and refresh bookings
+      // Success - close modal and refresh bookings
     setExchangeModal(null)
     window.location.reload()
   }, [exchangeModal])
+
+  // Load room change requests for the Room Change Requests tab
+  const loadChangeRequests = useCallback(async () => {
+    if (!isAdmin) return
+    setChangeRequestsLoading(true)
+    setChangeRequestsError('')
+    let orgDb
+    try {
+      orgDb = await db()
+    } catch (tenantError) {
+      setChangeRequestsError(tenantError.message)
+      setChangeRequestsLoading(false)
+      return
+    }
+    try {
+      const { data, error } = await orgDb
+        .from('room_change_requests')
+        .select('id, original_room_id, requested_room_id, guest_name, reason, status, requested_at, processed_at, processed_by')
+        .order('requested_at', { ascending: false })
+        .limit(100)
+      if (error) throw error
+      setChangeRequests(data || [])
+    } catch (err) {
+      setChangeRequestsError(friendlyError(err))
+    }
+    setChangeRequestsLoading(false)
+  }, [isAdmin])
 
   useEffect(() => {
     loadBookings()
@@ -576,5 +690,275 @@ export default function BookingsPage() {
     </div>
   )
 
-  
-  }
+  return (
+    <div className="bookings-page-wrapper">
+      <section className="content-page bookings-page">
+        <PageHeader
+          eyebrow="Operations"
+          title="Bookings"
+          subtitle="Guest check-in records, stay details, payment information, and actual checkout times."
+        />
+
+        <div className="bookings-stats" aria-label="Booking totals">
+          <div>
+            <span>Total bookings</span>
+            <strong>{bookings.length}</strong>
+          </div>
+          <div>
+            <span>Currently in house</span>
+            <strong>{inHouseCount}</strong>
+          </div>
+          <div>
+            <span>Checked out</span>
+            <strong>{checkedOutCount}</strong>
+          </div>
+        </div>
+
+        {/* Tab Navigation */}
+        <div className="toolbar" style={{ marginBottom: 16, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 4, background: 'var(--color-surface-subtle)', padding: 4, borderRadius: 8 }}>
+            <button
+              type="button"
+              className={`secondary-button ${activeTab === 'bookings' ? 'primary-button' : ''}`}
+              style={{ borderRadius: 6, fontSize: 13 }}
+              onClick={() => setActiveTab('bookings')}
+            >
+              Bookings
+            </button>
+            <button
+              type="button"
+              className={`secondary-button ${activeTab === 'rooms' ? 'primary-button' : ''}`}
+              style={{ borderRadius: 6, fontSize: 13 }}
+              onClick={() => setActiveTab('rooms')}
+            >
+              Rooms
+            </button>
+            <button
+              type="button"
+              className={`secondary-button ${activeTab === 'requests' ? 'primary-button' : ''}`}
+              style={{ borderRadius: 6, fontSize: 13 }}
+              onClick={() => setActiveTab('requests')}
+              disabled={!isAdmin}
+            >
+              Room Change Requests
+              {isAdmin && (
+                <span className="count-badge" style={{ marginLeft: 6 }}>
+                  {changeRequests.filter((r) => r.status === 'pending').length}
+                </span>
+              )}
+            </button>
+          </div>
+          {activeTab === 'requests' && (
+            <button
+              type="button"
+              className="secondary-button"
+              style={{ marginLeft: 'auto' }}
+              onClick={loadChangeRequests}
+              disabled={changeRequestsLoading}
+            >
+              {changeRequestsLoading ? 'Refreshing...' : 'Refresh'}
+            </button>
+          )}
+        </div>
+
+        <div className="bookings-toolbar">
+          <label className="search-field">
+            <span className="sr-only">Search bookings</span>
+            <input
+              type="search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search guest, registration, NIC, phone or room"
+            />
+          </label>
+          <label>
+            <span>From</span>
+            <DateInput
+              value={fromDate}
+              onChange={setFromDate}
+            />
+          </label>
+          <label>
+            <span>To</span>
+            <DateInput value={toDate} onChange={setToDate} />
+          </label>
+          <label>
+            <span>Status</span>
+            <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+              <option value="all">All bookings</option>
+              <option value="in_house">In house</option>
+              <option value="checked_out">Checked out</option>
+            </select>
+          </label>
+        </div>
+
+        <div className="bookings-export-row">
+          <p>
+            {hasActiveFilters
+              ? `Exporting ${filteredBookings.length} matching bookings`
+              : `Exporting all ${bookings.length} bookings`}
+          </p>
+          <button
+            type="button"
+            className="primary-button"
+            onClick={exportBookings}
+            disabled={
+              loading || Boolean(error) || invalidDateRange || exporting || !filteredBookings.length
+            }
+          >
+            {exporting ? 'Preparing Excel...' : 'Export to Excel'}
+          </button>
+        </div>
+
+        {exportFeedback ? (
+          <p
+            className={`bookings-export-feedback ${exportFeedback.startsWith('Exported ') ? 'is-success' : 'is-error'}`}
+            role={exportFeedback.startsWith('Exported ') ? 'status' : 'alert'}
+          >
+            {exportFeedback}
+          </p>
+        ) : null}
+
+        {invalidDateRange ? (
+          <p className="page-subtitle" role="alert">
+            The From date must be on or before the To date.
+          </p>
+        ) : error ? (
+          <EmptyState title="Could not load bookings" description={error} tone="error" />
+        ) : loading ? (
+          <p className="page-subtitle bookings-loading" role="status">
+            Loading bookings...
+          </p>
+        ) : (
+          activeTab === 'rooms' ? (
+            roomsContent
+          ) : activeTab === 'requests' ? (
+            requestsContent
+          ) : (
+            filteredBookings.length ? (
+              <>
+                <div className="booking-list" aria-live="polite">
+                  {pagination.visible(filteredBookings).map((booking) => (
+                    <BookingCard
+                      key={booking.id}
+                      booking={{ ...booking, isAdmin }}
+                      namesById={namesById}
+                      mediaById={mediaById}
+                      onExchangeClick={openExchangeModal}
+                    />
+                  ))}
+                </div>
+                <LoadMoreButton remaining={pagination.remaining} onClick={pagination.showMore} />
+              </>
+            ) : (
+              <EmptyState
+                title={bookings.length ? 'No bookings match these filters' : 'No bookings yet'}
+                description={
+                  bookings.length
+                    ? 'Try adjusting the search or date/status filters.'
+                    : 'Completed guest check-ins will appear here.'
+                }
+              />
+            )
+          )
+        )}
+
+        {exchangeModal && (
+          <div className="modal-backdrop" role="presentation" onMouseDown={() => closeExchangeModal()}>
+            <section className="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="exchange-modal-title" onMouseDown={(e) => e.stopPropagation()}>
+              <div className="modal-heading">
+                <div>
+                  <p className="eyebrow">Change room</p>
+                  <h2 id="exchange-modal-title">Move guest to another room</h2>
+                </div>
+                <button type="button" className="icon-button" aria-label="Close" onClick={closeExchangeModal} disabled={exchangeLoading}>×</button>
+              </div>
+
+              <form onSubmit={(e) => { e.preventDefault(); handleExchangeRoom(); }} noValidate>
+                <div className="field-grid two" style={{ marginBottom: 16 }}>
+                  <label>
+                    <span className="field-label">New room <span className="required-mark">*</span></span>
+                    {availableRoomsLoading ? (
+                      <select disabled style={{ opacity: 0.6 }}>
+                        <option value="">Loading...</option>
+                      </select>
+                    ) : availableRooms.length === 0 ? (
+                      <select disabled>
+                        <option value="">No available rooms in this branch</option>
+                      </select>
+                    ) : (
+                      <select
+                        value={exchangeModal.newRoomId || ''}
+                        onChange={(e) => setExchangeModal({ ...exchangeModal, newRoomId: e.target.value })}
+                        required
+                      >
+                        <option value="">Select a room</option>
+                        {availableRooms.map((room) => (
+                          <option key={room.room_id} value={room.room_id}>
+                            {room.room_id} (Branch: {room.branch_id})
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </label>
+                  <label>
+                    <span className="field-label">Reason <span className="required-mark">*</span></span>
+                    <select
+                      value={exchangeModal.reason || ''}
+                      onChange={(e) => setExchangeModal({ ...exchangeModal, reason: e.target.value })}
+                      required
+                    >
+                      <option value="">Select reason</option>
+                      <option value="guest_dislikes">Guest dislikes room</option>
+                      <option value="noise">Noise issue</option>
+                      <option value="ac_issue">AC not working</option>
+                      <option value="maintenance">Maintenance issue</option>
+                      <option value="upgrade">Upgrade</option>
+                      <option value="downgrade">Downgrade</option>
+                      <option value="other">Other</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div className="field-grid two" style={{ marginBottom: 16 }}>
+                  <label>
+                    <span className="field-label">Note</span>
+                    <textarea
+                      value={exchangeModal.note || ''}
+                      onChange={(e) => setExchangeModal({ ...exchangeModal, note: e.target.value })}
+                      placeholder="Additional notes (optional)"
+                      rows={2}
+                    />
+                  </label>
+                  <label>
+                    <span className="field-label">Rate difference (LKR)</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={exchangeModal.rateDifference || ''}
+                      onChange={(e) => setExchangeModal({ ...exchangeModal, rateDifference: parseFloat(e.target.value) || 0 })}
+                      placeholder="0.00"
+                    />
+                  </label>
+                </div>
+
+                {exchangeError && (
+                  <p className="form-error" role="alert">{exchangeError}</p>
+                )}
+
+                <div className="modal-actions">
+                  <button type="button" className="secondary-button" onClick={closeExchangeModal} disabled={exchangeLoading}>
+                    Cancel
+                  </button>
+                  <button type="submit" className="primary-button" disabled={exchangeLoading || !exchangeModal?.newRoomId || !exchangeModal?.reason}>
+                    {exchangeLoading ? 'Exchanging...' : 'Confirm exchange'}
+                  </button>
+                </div>
+              </form>
+            </section>
+          </div>
+        )}
+      </section>
+    </div>
+  )
+}

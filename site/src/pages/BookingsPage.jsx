@@ -276,11 +276,6 @@ export default function BookingsPage() {
   const [availableRooms, setAvailableRooms] = useState([])
   const [availableRoomsLoading, setAvailableRoomsLoading] = useState(false)
 
-  // Room change requests state
-  const [changeRequests, setChangeRequests] = useState([])
-  const [changeRequestsLoading, setChangeRequestsLoading] = useState(false)
-  const [changeRequestsError, setChangeRequestsError] = useState('')
-
   const isAdmin = profile?.role === 'org_admin' || profile?.role === 'admin'
 
   const { toast } = useToast()
@@ -338,6 +333,15 @@ export default function BookingsPage() {
   }, [visibleRooms.length])
 
   const [activeTab, setActiveTab] = useState('bookings')
+
+  // Room Change history state
+  const [roomChanges, setRoomChanges] = useState([])
+  const [roomChangesLoading, setRoomChangesLoading] = useState(false)
+  const [roomChangesError, setRoomChangesError] = useState('')
+  const [roomChangeSearch, setRoomChangeSearch] = useState('')
+  const [roomChangeFromDate, setRoomChangeFromDate] = useState('')
+  const [roomChangeToDate, setRoomChangeToDate] = useState('')
+  const [roomChangeNamesById, setRoomChangeNamesById] = useState(new Map())
 
   const loadBookings = useCallback(async () => {
     setLoading(true)
@@ -463,6 +467,58 @@ export default function BookingsPage() {
     }
   }, [])
 
+  // Load room change history
+  const loadRoomChanges = useCallback(async () => {
+    if (!isAdmin) return
+    setRoomChangesLoading(true)
+    setRoomChangesError('')
+    try {
+      const orgDb = await db()
+      const { data, error } = await orgDb
+        .from('room_exchanges')
+        .select(`
+          id,
+          check_in_id,
+          from_room_id,
+          to_room_id,
+          branch_id,
+          reason,
+          note,
+          exchanged_by,
+          exchanged_at,
+          check_ins!inner(
+            id,
+            guest_name,
+            registration_no
+          )
+        `)
+        .order('exchanged_at', { ascending: false })
+        .limit(200)
+      if (error) throw error
+
+      const rows = data || []
+      const exchangedByIds = uniqueValues(rows.map((row) => row.exchanged_by))
+      let namesByRoomChange = new Map()
+      if (exchangedByIds.length) {
+        const { data: profileData, error: profileError } = await supabase
+          .from('profiles')
+          .select('id, full_name')
+          .in('id', exchangedByIds)
+        if (profileError) throw profileError
+        namesByRoomChange = new Map(
+          (profileData || []).map((p) => [String(p.id), p.full_name]),
+        )
+      }
+
+      setRoomChanges(rows)
+      setRoomChangeNamesById(namesByRoomChange)
+    } catch (err) {
+      setRoomChangesError(friendlyError(err))
+    } finally {
+      setRoomChangesLoading(false)
+    }
+  }, [isAdmin])
+
   // Open exchange modal
   const openExchangeModal = useCallback((booking) => {
     if (booking.checked_out_at) return // Don't allow exchange for checked-out guests
@@ -501,36 +557,15 @@ export default function BookingsPage() {
     window.location.reload()
   }, [exchangeModal])
 
-  // Load room change requests for the Room Change Requests tab
-  const loadChangeRequests = useCallback(async () => {
-    if (!isAdmin) return
-    setChangeRequestsLoading(true)
-    setChangeRequestsError('')
-    let orgDb
-    try {
-      orgDb = await db()
-    } catch (tenantError) {
-      setChangeRequestsError(tenantError.message)
-      setChangeRequestsLoading(false)
-      return
-    }
-    try {
-      const { data, error } = await orgDb
-        .from('room_change_requests')
-        .select('id, original_room_id, requested_room_id, guest_name, reason, status, requested_at, processed_at, processed_by')
-        .order('requested_at', { ascending: false })
-        .limit(100)
-      if (error) throw error
-      setChangeRequests(data || [])
-    } catch (err) {
-      setChangeRequestsError(friendlyError(err))
-    }
-    setChangeRequestsLoading(false)
-  }, [isAdmin])
-
   useEffect(() => {
     loadBookings()
   }, [loadBookings, revision])
+
+  useEffect(() => {
+    if (activeTab === 'roomChange') {
+      loadRoomChanges()
+    }
+  }, [activeTab, loadRoomChanges, revision])
 
   useEffect(() => {
     setExportFeedback('')
@@ -603,91 +638,91 @@ export default function BookingsPage() {
     </>
   )
 
-  const requestsContent = changeRequestsLoading ? (
-    <div className="page-state-inline">Loading room change requests...</div>
-  ) : changeRequestsError ? (
+  // Room Change history content
+  const roomChangeContent = roomChangesLoading ? (
+    <div className="page-state-inline">Loading room changes...</div>
+  ) : roomChangesError ? (
     <EmptyState
       tone="error"
-      title="Could not load room change requests"
-      description={changeRequestsError}
-      action={<button type="button" className="secondary-button" onClick={loadChangeRequests}>Retry</button>}
-    />
-  ) : changeRequests.length === 0 ? (
-    <EmptyState
-      title="No room change requests"
-      description="No pending, approved, or rejected room change requests."
+      title="Could not load room changes"
+      description={roomChangesError}
+      action={<button type="button" className="secondary-button" onClick={loadRoomChanges}>Retry</button>}
     />
   ) : (
-    <div className="template-grid" style={{ gridTemplateColumns: '1fr' }}>
-      {changeRequests.map((req) => (
-        <article className="template-card" key={req.id}>
-          <div className="template-card-heading">
-            <div>
-              <h3>Room Change Request</h3>
-              <p>{req.original_room_id} → {req.requested_room_id}</p>
-            </div>
-            <span className="count-badge" style={getStatusBadgeStyle(req.status)}>
-              {req.status}
-            </span>
+    <>
+      <div className="bookings-toolbar" style={{ marginBottom: 16 }}>
+        <label className="search-field" style={{ flex: 1, maxWidth: 360 }}>
+          <span className="sr-only">Search room changes</span>
+          <input
+            type="search"
+            value={roomChangeSearch}
+            onChange={(e) => setRoomChangeSearch(e.target.value)}
+            placeholder="Search guest or room"
+          />
+        </label>
+        <label style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+          <span>From</span>
+          <DateInput value={roomChangeFromDate} onChange={setRoomChangeFromDate} />
+        </label>
+        <label style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+          <span>To</span>
+          <DateInput value={roomChangeToDate} onChange={setRoomChangeToDate} />
+        </label>
+      </div>
+      {(() => {
+        const filtered = roomChanges.filter((rc) => {
+          const checkIn = rc.check_ins || {}
+          const guestName = (checkIn.guest_name || '').toLowerCase()
+          const regNo = (checkIn.registration_no || '').toLowerCase()
+          const fromRoom = (rc.from_room_id || '').toLowerCase()
+          const toRoom = (rc.to_room_id || '').toLowerCase()
+          const searchTerm = roomChangeSearch.toLowerCase()
+          if (searchTerm && !guestName.includes(searchTerm) && !regNo.includes(searchTerm) && !fromRoom.includes(searchTerm) && !toRoom.includes(searchTerm)) return false
+          if (roomChangeFromDate) {
+            const d = new Date(rc.exchanged_at)
+            if (d < new Date(roomChangeFromDate)) return false
+          }
+          if (roomChangeToDate) {
+            const d = new Date(rc.exchanged_at)
+            d.setHours(23, 59, 59, 999)
+            if (d > new Date(roomChangeToDate)) return false
+          }
+          return true
+        })
+        if (filtered.length === 0) {
+          return <EmptyState title="No room changes yet" description="Room changes applied to guest bookings will appear here." />
+        }
+        return (
+          <div className="template-grid" style={{ gridTemplateColumns: '1fr' }}>
+            {filtered.map((rc) => {
+              const checkIn = rc.check_ins || {}
+              return (
+                <article className="template-card" key={rc.id}>
+                  <div className="template-card-heading">
+                    <div>
+                      <h3>{checkIn.guest_name || 'Guest'}</h3>
+                      <p>{checkIn.registration_no || ''}</p>
+                    </div>
+                    <span className="count-badge" style={{ background: 'var(--color-primary)', color: 'white' }}>
+                      Room Change
+                    </span>
+                  </div>
+                  <div style={{ marginTop: 12, display: 'grid', gap: 8, fontSize: 13, color: 'var(--color-text-secondary)' }}>
+                    <div><strong>From Room:</strong> {rc.from_room_id}</div>
+                    <div><strong>To Room:</strong> {rc.to_room_id}</div>
+                    <div><strong>Branch:</strong> {rc.branch_id}</div>
+                    <div><strong>Changed by:</strong> {personName(rc.exchanged_by, roomChangeNamesById)}</div>
+                    <div><strong>Changed at:</strong> {rc.exchanged_at ? new Date(rc.exchanged_at).toLocaleString() : ''}</div>
+                    <div><strong>Reason:</strong> {rc.reason}</div>
+                    {rc.note && <div><strong>Note:</strong> {rc.note}</div>}
+                  </div>
+                </article>
+              )
+            })}
           </div>
-          <div style={{ marginTop: 12, display: 'grid', gap: 8, fontSize: 13, color: 'var(--color-text-secondary)' }}>
-            <div><strong>Guest:</strong> {req.guest_name}</div>
-            <div><strong>From Room:</strong> {req.original_room_id}</div>
-            <div><strong>To Room:</strong> {req.requested_room_id}</div>
-            {req.reason && <div><strong>Reason:</strong> {req.reason}</div>}
-            <div><strong>Requested:</strong> {formatDateTime(req.requested_at)}</div>
-            {req.processed_at && <div><strong>Processed:</strong> {formatDateTime(req.processed_at)}</div>}
-            {req.processed_by && <div><strong>Processed by:</strong> {req.processed_by}</div>}
-          </div>
-          <div className="card-actions">
-            {req.status === 'pending' && (
-              <>
-                <button
-                  type="button"
-                  className="primary-button"
-                  onClick={async () => {
-                    const { error } = await supabase.rpc('approve_room_change', {
-                      p_org_id: profile?.org_id,
-                      p_request_id: req.id,
-                      p_user_id: profile?.id,
-                    })
-                    if (error) {
-                      toast(friendlyError(error), { tone: 'error' })
-                    } else {
-                      toast('Room change approved. Cleaner assigned.', { tone: 'success' })
-                      await loadChangeRequests()
-                    }
-                  }}
-                  disabled={saving}
-                >
-                  Approve
-                </button>
-                <button
-                  type="button"
-                  className="secondary-button danger"
-                  onClick={async () => {
-                    const { error } = await supabase.rpc('reject_room_change', {
-                      p_org_id: profile?.org_id,
-                      p_request_id: req.id,
-                      p_user_id: profile?.id,
-                    })
-                    if (error) {
-                      toast(friendlyError(error), { tone: 'error' })
-                    } else {
-                      toast('Room change rejected.', { tone: 'warning' })
-                      await loadChangeRequests()
-                    }
-                  }}
-                  disabled={saving}
-                >
-                  Reject
-                </button>
-              </>
-            )}
-          </div>
-        </article>
-      ))}
-    </div>
+        )
+      })()}
+    </>
   )
 
   return (
@@ -727,38 +762,13 @@ export default function BookingsPage() {
             </button>
             <button
               type="button"
-              className={`secondary-button ${activeTab === 'rooms' ? 'primary-button' : ''}`}
+              className={`secondary-button ${activeTab === 'roomChange' ? 'primary-button' : ''}`}
               style={{ borderRadius: 6, fontSize: 13 }}
-              onClick={() => setActiveTab('rooms')}
+              onClick={() => setActiveTab('roomChange')}
             >
-              Rooms
-            </button>
-            <button
-              type="button"
-              className={`secondary-button ${activeTab === 'requests' ? 'primary-button' : ''}`}
-              style={{ borderRadius: 6, fontSize: 13 }}
-              onClick={() => setActiveTab('requests')}
-              disabled={!isAdmin}
-            >
-              Room Change Requests
-              {isAdmin && (
-                <span className="count-badge" style={{ marginLeft: 6 }}>
-                  {changeRequests.filter((r) => r.status === 'pending').length}
-                </span>
-              )}
+              Room Change
             </button>
           </div>
-          {activeTab === 'requests' && (
-            <button
-              type="button"
-              className="secondary-button"
-              style={{ marginLeft: 'auto' }}
-              onClick={loadChangeRequests}
-              disabled={changeRequestsLoading}
-            >
-              {changeRequestsLoading ? 'Refreshing...' : 'Refresh'}
-            </button>
-          )}
         </div>
 
         <div className="bookings-toolbar">
@@ -782,16 +792,19 @@ export default function BookingsPage() {
             <span>To</span>
             <DateInput value={toDate} onChange={setToDate} />
           </label>
-          <label>
-            <span>Status</span>
-            <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
-              <option value="all">All bookings</option>
-              <option value="in_house">In house</option>
-              <option value="checked_out">Checked out</option>
-            </select>
-          </label>
+          {activeTab === 'bookings' && (
+            <label>
+              <span>Status</span>
+              <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+                <option value="all">All bookings</option>
+                <option value="in_house">In house</option>
+                <option value="checked_out">Checked out</option>
+              </select>
+            </label>
+          )}
         </div>
 
+        {activeTab === 'bookings' && (
         <div className="bookings-export-row">
           <p>
             {hasActiveFilters
@@ -809,6 +822,7 @@ export default function BookingsPage() {
             {exporting ? 'Preparing Excel...' : 'Export to Excel'}
           </button>
         </div>
+        )}
 
         {exportFeedback ? (
           <p
@@ -830,10 +844,8 @@ export default function BookingsPage() {
             Loading bookings...
           </p>
         ) : (
-          activeTab === 'rooms' ? (
-            roomsContent
-          ) : activeTab === 'requests' ? (
-            requestsContent
+          activeTab === 'roomChange' ? (
+            roomChangeContent
           ) : (
             filteredBookings.length ? (
               <>

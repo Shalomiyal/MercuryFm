@@ -765,16 +765,27 @@ export default function RoomStatusPage() {
 
   const columns = [
     {
+      key: 'branch_id',
+      label: 'Work Track',
+      sortable: true,
+      render: (room) => room.branch_id,
+    },
+    {
       key: 'room_id',
       label: 'Room / Unit',
       sortable: true,
       render: (room) => <strong>{room.room_id}</strong>,
     },
     {
-      key: 'branch_id',
-      label: 'Work Track',
+      key: 'current_status',
+      label: 'Status',
       sortable: true,
-      render: (room) => room.branch_id,
+      render: (room) => (
+        <StatusBadge
+          status={room.current_status || 'none'}
+          label={statusLabel(room.current_status)}
+        />
+      ),
     },
     {
       key: 'assigned_worker',
@@ -803,17 +814,6 @@ export default function RoomStatusPage() {
           </div>
         )
       },
-    },
-    {
-      key: 'current_status',
-      label: 'Status',
-      sortable: true,
-      render: (room) => (
-        <StatusBadge
-          status={room.current_status || 'none'}
-          label={statusLabel(room.current_status)}
-        />
-      ),
     },
     {
       key: 'status_time',

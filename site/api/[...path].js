@@ -11,6 +11,7 @@ import manageUser from '../server/handlers/manage-user.js'
 import organizationDetails from '../server/handlers/organization-details.js'
 import platformUsers from '../server/handlers/platform-users.js'
 import ready from '../server/handlers/ready.js'
+import resetWithNic from '../server/handlers/reset-with-nic.js'
 import sendCode from '../server/handlers/send-code.js'
 import sendSignupLink from '../server/handlers/send-signup-link.js'
 import setOrganizationActive from '../server/handlers/set-organization-active.js'
@@ -21,7 +22,10 @@ import updateRoomStatus from '../server/handlers/update-room-status.js'
 import {
   mePages,
   organizationUsers,
+  orgRoleById,
+  orgRoles,
   pages,
+  setRolePages,
   setUserPages,
 } from '../server/handlers/page-access.js'
 import mediaStart from '../server/handlers/media/start.js'
@@ -43,6 +47,7 @@ const ROUTES = {
   'organization-details': organizationDetails,
   'platform-users': platformUsers,
   ready,
+  'reset-with-nic': resetWithNic,
   'send-code': sendCode,
   'send-signup-link': sendSignupLink,
   'set-organization-active': setOrganizationActive,
@@ -52,6 +57,7 @@ const ROUTES = {
   'update-room-status': updateRoomStatus,
   'me/pages': mePages,
   'org/users': organizationUsers,
+  'org/roles': orgRoles,
   pages,
   'media/start': mediaStart,
   'media/chunk': mediaChunk,
@@ -87,6 +93,22 @@ export default async function handler(request, response) {
   ) {
     request.query = { ...(request.query || {}), userId: segments[2] }
     return setUserPages(request, response)
+  }
+
+  if (segments.length === 3 && segments[0] === 'org' && segments[1] === 'roles' && segments[2]) {
+    request.query = { ...(request.query || {}), roleId: segments[2] }
+    return orgRoleById(request, response)
+  }
+
+  if (
+    segments.length === 4 &&
+    segments[0] === 'org' &&
+    segments[1] === 'roles' &&
+    segments[2] &&
+    segments[3] === 'pages'
+  ) {
+    request.query = { ...(request.query || {}), roleId: segments[2] }
+    return setRolePages(request, response)
   }
 
   if (segments.length === 2 && segments[0] === 'media' && segments[1]) {

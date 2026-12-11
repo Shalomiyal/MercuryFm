@@ -8,6 +8,13 @@ function json(response, status, body) {
   response.status(status).send(body)
 }
 
+function isUuid(value) {
+  return (
+    typeof value === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
+  )
+}
+
 const ACTIONS = ['update_role', 'delete', 'reset_password']
 
 export default async function handler(request, response) {
@@ -32,12 +39,13 @@ export default async function handler(request, response) {
     .maybeSingle()
 
   const isPlatformAdmin = callerProfile?.role === 'platform_admin'
-  const isOrgAdmin = callerProfile?.role === 'org_admin' && Boolean(callerProfile.org_id)
+  const isOrgAdmin =
+    ['org_admin', 'admin'].includes(callerProfile?.role) && Boolean(callerProfile.org_id)
   if (callerProfileError || (!isPlatformAdmin && !isOrgAdmin)) {
     return json(response, 403, { error: 'Admin access required' })
   }
 
-  const { action, userId, role } = request.body || {}
+  const { action, userId, role, roleId, temporaryPassword } = request.body || {}
   if (!ACTIONS.includes(action) || !userId) {
     return json(response, 400, { error: 'Invalid user management request' })
   }
@@ -57,18 +65,59 @@ export default async function handler(request, response) {
   if (!targetProfile) {
     return json(response, 404, { error: 'User not found' })
   }
+  if (targetProfile.role === 'platform_admin' && !isPlatformAdmin) {
+    return json(response, 403, { error: 'Only a platform admin can manage another platform admin' })
+  }
   if (!isPlatformAdmin && targetProfile.org_id !== callerProfile.org_id) {
     return json(response, 404, { error: 'User not found in this organization' })
   }
   if (!isPlatformAdmin && !['admin', 'cleaner'].includes(targetProfile.role)) {
-    return json(response, 400, {
-      error: 'Only admin and cleaner accounts can be managed here',
+    return json(response, 403, {
+      error: 'Only organization staff accounts can be managed here',
     })
   }
 
   const targetOrgId = isPlatformAdmin ? targetProfile.org_id : callerProfile.org_id
 
   if (action === 'update_role') {
+    if (roleId) {
+      if (!isUuid(roleId) || !targetOrgId) {
+        return json(response, 400, { error: 'Invalid role selection' })
+      }
+      const { data: baseRole, error: roleIdError } = await serverClient.rpc(
+        'set_tenant_user_role_id',
+        {
+          p_org_id: targetOrgId,
+          p_user_id: userId,
+          p_role_id: roleId,
+        },
+      )
+      if (roleIdError || !baseRole) {
+        console.error('manage-user roleId update failed', roleIdError)
+        return json(response, 400, {
+          error: 'Selected role does not belong to this organization or user could not be updated',
+        })
+      }
+
+      const { error: profileError } = await serverClient
+        .from('profiles')
+        .update({ role: baseRole })
+        .eq('id', userId)
+      if (profileError) {
+        console.error('manage-user profile base role update failed', profileError)
+        return json(response, 400, { error: 'Could not update the account role' })
+      }
+
+      await writeAuditLog({
+        actorId: callerId,
+        action: 'user_role_updated',
+        orgId: targetOrgId,
+        targetUserId: userId,
+        metadata: { from: targetProfile.role, to: baseRole, roleId },
+      })
+      return json(response, 200, { message: 'Role updated' })
+    }
+
     const allowedRoles = isPlatformAdmin
       ? ['org_admin', 'admin', 'cleaner']
       : ['admin', 'cleaner']
@@ -79,7 +128,6 @@ export default async function handler(request, response) {
       return json(response, 200, { message: 'Role is already up to date' })
     }
 
-    // org_admin is a public-profile role only; it has no tenant member row.
     if (targetOrgId && role !== 'org_admin') {
       const { error: tenantRoleError } = await serverClient.rpc('update_tenant_user_role', {
         p_org_id: targetOrgId,
@@ -119,13 +167,32 @@ export default async function handler(request, response) {
   }
 
   if (action === 'reset_password') {
-    const tempPassword = generateTemporaryPassword()
+    if (
+      temporaryPassword !== undefined &&
+      temporaryPassword !== '' &&
+      (typeof temporaryPassword !== 'string' || temporaryPassword.length < 8)
+    ) {
+      return json(response, 400, { error: 'Temporary password must be at least 8 characters' })
+    }
+    const tempPassword =
+      typeof temporaryPassword === 'string' && temporaryPassword.length >= 8
+        ? temporaryPassword
+        : generateTemporaryPassword()
+
     const { error: passwordError } = await serverClient.auth.admin.updateUserById(userId, {
       password: tempPassword,
     })
     if (passwordError) {
       console.error('manage-user password reset failed', passwordError)
       return json(response, 400, { error: 'Could not reset the password' })
+    }
+
+    const { error: profileFlagError } = await serverClient
+      .from('profiles')
+      .update({ must_change_password: true })
+      .eq('id', userId)
+    if (profileFlagError) {
+      console.warn('manage-user profile must_change_password update failed:', profileFlagError.message)
     }
 
     if (targetOrgId && roleIsTenant(targetProfile.role)) {
@@ -137,12 +204,6 @@ export default async function handler(request, response) {
         console.warn('manage-user tenant password flag update failed:', error?.message || error)
       })
     }
-    if (targetProfile.role === 'org_admin') {
-      await serverClient
-        .from('profiles')
-        .update({ must_change_password: true })
-        .eq('id', userId)
-    }
 
     await writeAuditLog({
       actorId: callerId,
@@ -151,7 +212,7 @@ export default async function handler(request, response) {
       targetUserId: userId,
     })
     return json(response, 200, {
-      message: 'Password reset. Share the temporary password securely and require a change at first login.',
+      message: 'Password reset. Share the temporary password securely; the user must change it on next login.',
       tempPassword,
     })
   }

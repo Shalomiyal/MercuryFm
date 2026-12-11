@@ -6,12 +6,13 @@ Mercury FM's role-based room and cleaning operations application. The UI is Engl
 
 This section takes precedence over the older "Email link setup", "Public signup with NIC", and "Node.js SMTP fallback for signup email" sections further down, which describe a retired flow.
 
-- Signup is invite-only. An `org_admin` or `platform_admin` creates a single-use invite code through `POST /api/create-invite` (or the matching public RPC), then sends the code to the user over a trusted channel.
-- `/signup` requires the organization slug, invite code, full name, NIC, optional phone, and email. `/api/start-signup` validates and consumes the invite, creates the account, and returns a randomly generated temporary password **once**.
-- The temporary password is never derived from NIC data. NIC is staff-only identity data exposed only through the protected `tenant_users()` RPC.
-- Email verification uses 6-digit codes stored as SHA-256 hashes in Postgres with a 10-minute expiry, 5 attempts, and a 60-second resend cooldown.
-- The server enforces `email_verified` and `must_change_password` from `public.profiles`; the browser cannot bypass either gate.
-- Legacy `api/signup-user.js` and `api/send-signup-link.js` are kept for compatibility but return `410 Gone`.
+- **Admin-only account creation**: Public signup is disabled (`SIGNUP_ENABLED=false`, `VITE_SIGNUP_ENABLED=false`). Any `/signup` URL redirects to `/login`.
+  - `platform_admin` creates organizations and their first `org_admin` from the Platform pages.
+  - `org_admin` / `admin` creates staff accounts inside their own organization from the Users page (name, email, optional NIC, optional/generated temporary password, and built-in or custom role).
+  - **Important Supabase Dashboard setting**: In Supabase Dashboard → **Authentication → Providers / Sign In & Providers**, turn **OFF** *"Allow new users to sign up"* so Supabase's own public signup endpoint cannot create users.
+- **Login & password resets**: Email code verification (`VITE_EMAIL_CODE_VERIFICATION=false`, `EMAIL_CODE_VERIFICATION_ENABLED=false`) and self-service forgot password (`VITE_FORGOT_PASSWORD_ENABLED=false`, `FORGOT_PASSWORD_ENABLED=false`) are disabled by default behind feature flags. Admins reset user passwords from the Users page (or Platform Users page), which sets `must_change_password = true` so the user is forced to choose a new password on next login.
+- **Custom roles & page privileges**: Per-tenant `roles` and `role_pages` tables allow `org_admin` / `admin` to create, rename, and delete custom roles (e.g. Supervisor, Front Desk) and grant/revoke individual pages on the Access Management page.
+- Legacy `api/signup-user.js`, `api/send-signup-link.js`, `api/start-signup.js`, `api/send-code.js`, `api/verify-code.js`, and `api/reset-with-nic.js` are kept in the codebase behind feature flags and return `403` when disabled.
 - Optional Cloudflare Turnstile protection can be enabled with server-only environment variables.
 - Audit events are written to `public.audit_log`.
 

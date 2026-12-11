@@ -6,6 +6,7 @@ import {
   verifyCode,
 } from '../lib/emailVerification.js'
 import { sendRateLimited } from '../lib/rateLimit.js'
+import { isEmailCodeVerificationEnabled } from '../lib/featureFlags.js'
 
 function json(response, status, body) {
   response.setHeader('Content-Type', 'application/json')
@@ -13,6 +14,9 @@ function json(response, status, body) {
 }
 
 export default async function handler(request, response) {
+  if (!isEmailCodeVerificationEnabled()) {
+    return json(response, 403, { error: 'Email code verification is disabled.' })
+  }
   if (request.method !== 'POST') {
     return json(response, 405, { error: 'Method not allowed' })
   }

@@ -176,7 +176,7 @@ export default function AttendancePage() {
       const entry = map.get(key) || {
         member_id: key,
         name: r.full_name,
-        role: r.role,
+        role: r.role_name || r.role,
         days: new Set(),
         seconds: 0,
       }
@@ -194,7 +194,7 @@ export default function AttendancePage() {
   const detailColumns = useMemo(
     () => [
       { key: 'fullName', label: 'Staff Name', render: (r) => r.full_name || '—' },
-      { key: 'role', label: 'Role', render: (r) => roleLabel(r.role) },
+      { key: 'role', label: 'Role', render: (r) => roleLabel(r.role_name || r.role) },
       { key: 'workDate', label: 'Date', render: (r) => (r.work_date ? formatDate(r.work_date) : '—') },
       { key: 'checkIn', label: 'Check-In', render: (r) => (r.check_in_at ? formatTime(r.check_in_at) : '—') },
       {
@@ -240,7 +240,7 @@ export default function AttendancePage() {
         const status = recordStatus(r, todayStr)
         return {
           staffName: r.full_name || '',
-          role: roleLabel(r.role),
+          role: roleLabel(r.role_name || r.role),
           date: r.work_date ? formatDate(r.work_date) : '',
           checkIn: r.check_in_at ? new Date(r.check_in_at) : null,
           checkOut: r.check_out_at ? new Date(r.check_out_at) : null,

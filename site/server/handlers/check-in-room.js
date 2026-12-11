@@ -1,6 +1,6 @@
 import { getAdminClient } from '../lib/serverSupabase.js'
 import { json, verifyTenantCaller } from './media/_tenant.js'
-import { requirePageAccess } from '../lib/pageAccess.js'
+import { requireAnyPageAccess } from '../lib/pageAccess.js'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const NIC_PATTERN = /^(?:\d{9}[vx]|\d{12})$/i
@@ -240,7 +240,7 @@ export default async function handler(request, response) {
   if (request.method !== 'POST') {
     return json(response, 405, { error: 'Method not allowed' })
   }
-  const pageCaller = await requirePageAccess(request, response, 'bookings')
+  const pageCaller = await requireAnyPageAccess(request, response, ['bookings', 'room-tasks'])
   if (!pageCaller) return
 
   let caller
@@ -250,10 +250,7 @@ export default async function handler(request, response) {
     return json(response, error.status || 401, { error: error.message })
   }
 
-  const { userId, profile, organization } = caller
-  if (!['org_admin', 'admin'].includes(profile.role)) {
-    return json(response, 403, { error: 'Organization admin access required' })
-  }
+  const { userId, organization } = caller
 
   const validation = validateCheckInPayload(request.body)
   if (validation.error) return json(response, 400, { error: validation.error })

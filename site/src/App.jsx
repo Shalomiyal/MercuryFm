@@ -4,6 +4,10 @@ import AppShell from './components/AppShell'
 import ProtectedRoute from './components/ProtectedRoute'
 import DocumentTitle from './components/DocumentTitle'
 import RouteFallback from './components/ui/RouteFallback'
+import {
+  EMAIL_CODE_VERIFICATION_ENABLED,
+  FORGOT_PASSWORD_ENABLED,
+} from './lib/featureFlags'
 
 const LoginPage = lazy(() => import('./pages/LoginPage'))
 const RoomStatusPage = lazy(() => import('./pages/RoomStatusPage'))
@@ -23,7 +27,6 @@ const PlatformLoginPage = lazy(() => import('./pages/PlatformLoginPage'))
 const ChangePasswordPage = lazy(() => import('./pages/ChangePasswordPage'))
 const ResetPasswordPage = lazy(() => import('./pages/ResetPasswordPage'))
 const VerifyEmailPage = lazy(() => import('./pages/VerifyEmailPage'))
-const SignupPage = lazy(() => import('./pages/SignupPage'))
 const ForgotPasswordPage = lazy(() => import('./pages/ForgotPasswordPage'))
 const AuthCallbackPage = lazy(() => import('./pages/AuthCallbackPage'))
 const OrganizationRoomsPage = lazy(() => import('./pages/OrganizationRoomsPage'))
@@ -36,12 +39,21 @@ export default function App() {
       <Suspense fallback={<RouteFallback />}>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
-          <Route path="/signup" element={<SignupPage />} />
-          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          <Route path="/signup/*" element={<Navigate to="/login" replace />} />
+          <Route
+            path="/forgot-password"
+            element={FORGOT_PASSWORD_ENABLED ? <ForgotPasswordPage /> : <Navigate to="/login" replace />}
+          />
           <Route path="/auth/callback" element={<AuthCallbackPage />} />
           <Route path="/platform-login" element={<PlatformLoginPage />} />
-          <Route path="/reset-password" element={<ResetPasswordPage />} />
-          <Route path="/verify-email" element={<VerifyEmailPage />} />
+          <Route
+            path="/reset-password"
+            element={FORGOT_PASSWORD_ENABLED ? <ResetPasswordPage /> : <Navigate to="/login" replace />}
+          />
+          <Route
+            path="/verify-email"
+            element={EMAIL_CODE_VERIFICATION_ENABLED ? <VerifyEmailPage /> : <Navigate to="/login" replace />}
+          />
           <Route element={<ProtectedRoute />}>
             <Route path="/change-password" element={<ChangePasswordPage />} />
           </Route>
@@ -60,15 +72,11 @@ export default function App() {
               <Route path="/admin/task-tracking" element={<TaskTrackingPage />} />
               <Route path="/admin/feed" element={<WorkFeedPage />} />
               <Route path="/admin/templates" element={<Navigate to="/admin/tasks?view=templates" replace />} />
-              <Route element={<ProtectedRoute roles={['org_admin', 'admin', 'cleaner']} />}>
-                <Route path="/admin/users" element={<UsersPage />} />
-                <Route path="/admin/rooms-setup" element={<OrganizationRoomsPage />} />
-              </Route>
-              <Route element={<ProtectedRoute role="org_admin" />}>
-                <Route path="/admin/access-management" element={<AccessManagementPage />} />
-              </Route>
+              <Route path="/admin/rooms-setup" element={<OrganizationRoomsPage />} />
+              <Route path="/admin/attendance" element={<AttendancePage />} />
               <Route element={<ProtectedRoute roles={['org_admin', 'admin']} />}>
-                <Route path="/admin/attendance" element={<AttendancePage />} />
+                <Route path="/admin/users" element={<UsersPage />} />
+                <Route path="/admin/access-management" element={<AccessManagementPage />} />
               </Route>
             </Route>
           </Route>

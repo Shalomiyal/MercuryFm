@@ -3,6 +3,7 @@ import {
   createContextClient,
   verifyCredentials,
 } from '@supabase/server/core'
+import { isEmailCodeVerificationEnabled } from './featureFlags.js'
 
 let cachedAdmin = null
 
@@ -100,7 +101,7 @@ export async function verifyUser(
       error: { status: 403, message: 'Account profile not found' },
     }
   }
-  if (!allowUnverified && profile.email_verified === false) {
+  if (isEmailCodeVerificationEnabled() && !allowUnverified && profile.email_verified === false) {
     return {
       auth,
       userId,

@@ -6,7 +6,7 @@ import { homeForRole } from '../lib/authFlow'
 import PasswordInput from '../components/ui/PasswordInput'
 
 export default function ChangePasswordPage() {
-  const { profile, setProfile, refreshProfile, signOut } = useAuth()
+  const { profile, pages, setProfile, refreshProfile, signOut } = useAuth()
   const navigate = useNavigate()
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -66,7 +66,8 @@ export default function ChangePasswordPage() {
     }
     const freshProfile = await refreshProfile()
     setSaving(false)
-    navigate(homeForRole(freshProfile?.role || profile?.role || 'cleaner'), {
+    const firstAllowed = pages?.find((p) => p?.route)?.route
+    navigate(firstAllowed || homeForRole(freshProfile?.role || profile?.role || 'cleaner'), {
       replace: true,
     })
   }

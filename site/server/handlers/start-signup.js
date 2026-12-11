@@ -8,6 +8,7 @@ import {
 import { writeAuditLog } from '../lib/audit.js'
 import { verifyTurnstile } from '../lib/turnstile.js'
 import { sendRateLimited } from '../lib/rateLimit.js'
+import { isSignupEnabled } from '../lib/featureFlags.js'
 
 function json(response, status, body) {
   response.setHeader('Content-Type', 'application/json')
@@ -15,6 +16,11 @@ function json(response, status, body) {
 }
 
 export default async function handler(request, response) {
+  if (!isSignupEnabled()) {
+    return json(response, 403, {
+      error: 'Public signup is disabled. Contact your administrator for an account.',
+    })
+  }
   if (request.method !== 'POST') {
     return json(response, 405, { error: 'Method not allowed' })
   }

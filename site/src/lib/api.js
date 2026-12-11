@@ -50,3 +50,7 @@ export function apiGetAuthed(path) {
 export function apiPutAuthed(path, body) {
   return apiRequest(path, { method: 'PUT', body, authenticated: true })
 }
+
+export function apiDeleteAuthed(path) {
+  return apiRequest(path, { method: 'DELETE', authenticated: true })
+}

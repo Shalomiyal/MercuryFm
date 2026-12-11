@@ -28,9 +28,7 @@ export default async function handler(request, response) {
   const pageCaller = await requireAnyPageAccess(
     request,
     response,
-    ['cleaner'].includes(caller.profile.role)
-      ? ['cleaner-tasks', 'cleaner-history']
-      : ['bookings', 'room-tasks', 'task-tracking', 'task-feed'],
+    ['bookings', 'room-tasks', 'task-tracking', 'task-feed', 'cleaner-tasks', 'cleaner-history'],
   )
   if (!pageCaller) return
 
@@ -49,8 +47,15 @@ export default async function handler(request, response) {
       return
     }
     const media = mediaResult.rows[0]
-    const staff = ['org_admin', 'admin'].includes(caller.profile.role)
-    if (!staff && media.created_by !== caller.userId) {
+    let canViewAllOrgMedia = ['org_admin', 'admin'].includes(caller.profile.role)
+    if (!canViewAllOrgMedia && pageCaller.client) {
+      const { data: effectivePages } = await pageCaller.client.rpc('get_user_effective_pages', {
+        p_user_id: caller.userId,
+      })
+      const staffViewKeys = new Set(['bookings', 'room-tasks', 'task-tracking', 'task-feed'])
+      canViewAllOrgMedia = Array.isArray(effectivePages) && effectivePages.some((p) => staffViewKeys.has(p.key))
+    }
+    if (!canViewAllOrgMedia && media.created_by !== caller.userId) {
       response.status(403).json({ error: 'Media access denied' })
       return
     }

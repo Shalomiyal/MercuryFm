@@ -49,6 +49,12 @@ export function getPosition() {
   })
 }
 
+function requireLocation(position) {
+  if (position?.lat != null && position?.lng != null) return position
+  const detail = position?.note ? ` (${position.note})` : ''
+  throw new Error(`Please enable Location Services and allow location permission, then try again.${detail}`)
+}
+
 export function useShift({ enabled = true, onShiftChange } = {}) {
   const { toast } = useToast()
   const [state, setState] = useState({
@@ -84,12 +90,12 @@ export function useShift({ enabled = true, onShiftChange } = {}) {
     if (!enabled) return
     setState((s) => ({ ...s, loading: true, error: null }))
     try {
-      const { lat, lng, accuracy, note: gpsNote } = await getPosition()
+      const { lat, lng, accuracy } = requireLocation(await getPosition())
       const { data, error } = await supabase.rpc('staff_check_in', {
         p_lat: lat,
         p_lng: lng,
         p_accuracy: accuracy,
-        p_note: gpsNote,
+        p_note: null,
       })
       if (error) throw error
       if (!data?.success) throw new Error(data?.error || 'Check-in failed')
@@ -107,12 +113,12 @@ export function useShift({ enabled = true, onShiftChange } = {}) {
     if (!enabled) return
     setState((s) => ({ ...s, loading: true, error: null }))
     try {
-      const { lat, lng, accuracy, note: gpsNote } = await getPosition()
+      const { lat, lng, accuracy } = requireLocation(await getPosition())
       const { data, error } = await supabase.rpc('staff_check_out', {
         p_lat: lat,
         p_lng: lng,
         p_accuracy: accuracy,
-        p_note: gpsNote,
+        p_note: null,
       })
       if (error) throw error
       if (!data?.success) throw new Error(data?.error || 'Check-out failed')

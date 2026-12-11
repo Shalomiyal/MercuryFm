@@ -11,6 +11,7 @@ import EmptyState from '../components/ui/EmptyState'
 import LoadMoreButton from '../components/ui/LoadMoreButton'
 import PageHeader from '../components/ui/PageHeader'
 import StatusBadge from '../components/ui/StatusBadge'
+import ExchangedRoomCleanModal from '../components/ExchangedRoomCleanModal'
 import { useToast } from '../components/ui/ToastProvider'
 import { downloadBookingsWorkbook } from '../lib/excel'
 import { formatDateTime, formatPayment, friendlyError } from '../lib/format'
@@ -342,6 +343,7 @@ export default function BookingsPage() {
   const [roomChangeFromDate, setRoomChangeFromDate] = useState('')
   const [roomChangeToDate, setRoomChangeToDate] = useState('')
   const [roomChangeNamesById, setRoomChangeNamesById] = useState(new Map())
+  const [exchangeCleanModal, setExchangeCleanModal] = useState(null)
 
   const loadBookings = useCallback(async () => {
     setLoading(true)
@@ -486,6 +488,9 @@ export default function BookingsPage() {
           note,
           exchanged_by,
           exchanged_at,
+          clean_status,
+          resolved_by,
+          resolved_at,
           check_ins!inner(
             id,
             guest_name,
@@ -538,7 +543,7 @@ export default function BookingsPage() {
     setExchangeLoading(true)
     setExchangeError('')
 
-    const { error } = await supabase.rpc('exchange_room', {
+    const { data, error } = await supabase.rpc('exchange_room', {
       p_check_in_id: exchangeModal.id,
       p_new_room_id: exchangeModal.newRoomId,
       p_reason: exchangeModal.reason,
@@ -546,16 +551,18 @@ export default function BookingsPage() {
       p_rate_difference: exchangeModal.rateDifference,
     })
 
-    if (error) {
-      setExchangeError(friendlyError(error))
+    if (error || !data?.success) {
+      setExchangeError(friendlyError(error || new Error(data?.error || 'Could not exchange room.')))
       setExchangeLoading(false)
       return
     }
 
-      // Success - close modal and refresh bookings
+    // Success - close modal and refresh both the booking and exchange history.
     setExchangeModal(null)
-    window.location.reload()
-  }, [exchangeModal])
+    setExchangeLoading(false)
+    toast(`Guest moved to Room ${exchangeModal.newRoomId}. The old room is Ready.`, { tone: 'success' })
+    await Promise.all([loadBookings(), loadRoomChanges()])
+  }, [exchangeModal, loadBookings, loadRoomChanges, toast])
 
   useEffect(() => {
     loadBookings()
@@ -715,7 +722,22 @@ export default function BookingsPage() {
                     <div><strong>Changed at:</strong> {rc.exchanged_at ? new Date(rc.exchanged_at).toLocaleString() : ''}</div>
                     <div><strong>Reason:</strong> {rc.reason}</div>
                     {rc.note && <div><strong>Note:</strong> {rc.note}</div>}
+                    <div>
+                      <strong>Old room:</strong>{' '}
+                      {rc.clean_status === 'cleaning'
+                        ? 'Checked out for cleaning'
+                        : rc.clean_status === 'ready'
+                          ? 'Ready'
+                          : 'Ready — awaiting confirmation'}
+                    </div>
                   </div>
+                  {rc.clean_status === 'pending' && (
+                    <div className="template-card-actions exchange-room-actions">
+                      <button type="button" className="secondary-button" onClick={() => setExchangeCleanModal(rc)}>
+                        Clean / Ready
+                      </button>
+                    </div>
+                  )}
                 </article>
               )
             })}
@@ -972,6 +994,21 @@ export default function BookingsPage() {
             </section>
           </div>
         )}
+
+        <ExchangedRoomCleanModal
+          open={Boolean(exchangeCleanModal)}
+          exchange={exchangeCleanModal}
+          onClose={() => setExchangeCleanModal(null)}
+          onResolved={async ({ action, roomId, cleanerName }) => {
+            toast(
+              action === 'clean'
+                ? `Room ${roomId} marked Check Out and assigned to ${cleanerName || 'cleaning staff'}.`
+                : `Room ${roomId} is Ready again.`,
+              { tone: 'success' },
+            )
+            await Promise.all([loadBookings(), loadRoomChanges()])
+          }}
+        />
       </section>
     </div>
   )

@@ -46,9 +46,6 @@ export default async function handler(request, response) {
     console.error('media complete auth failed', error)
     return json(response, error.status || 500, { error: 'Authentication failed' })
   }
-  if (caller.profile.role !== 'cleaner') {
-    return json(response, 403, { error: 'Cleaner access required' })
-  }
   const { mediaId } = request.body || {}
   if (!mediaId) return json(response, 400, { error: 'Media ID is required' })
 

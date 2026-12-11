@@ -158,7 +158,9 @@ export default function AppShell({ role }) {
   const [searchParams, setSearchParams] = useSearchParams()
   const isFeedPage = location.pathname === '/admin/feed'
   const feedSearch = searchParams.get('q') || ''
-  const canCheckIn = profile?.role === 'admin' || profile?.role === 'cleaner'
+  const canCheckIn =
+    profile?.role === 'admin' ||
+    profile?.role === 'cleaner'
   const hideHeaderWidget = location.pathname === '/cleaner/tasks'
   const shift = useShift({ enabled: canCheckIn && !hideHeaderWidget })
   const [collapsed, setCollapsed] = useState(() => {
@@ -236,16 +238,14 @@ export default function AppShell({ role }) {
           items: [
             { label: 'Room & Branch Setup', path: '/admin/rooms-setup', pageKey: 'room-setup', icon: IconSetup },
             { label: 'Staff & Users', path: '/admin/users', pageKey: 'staff-users', icon: IconUsers },
-            ...(profile?.role === 'org_admin'
-              ? [{ label: 'Access Management', path: '/admin/access-management', pageKey: 'access-management', icon: IconUsers }]
-              : []),
+            { label: 'Access Management', path: '/admin/access-management', pageKey: 'access-management', icon: IconUsers },
           ],
         },
         {
           title: 'STAFF PAGES',
           items: [
-            { label: 'Cleaner Tasks', path: '/cleaner/tasks', pageKey: 'cleaner-tasks', icon: IconTasks },
-            { label: 'Cleaner History', path: '/cleaner/history', pageKey: 'cleaner-history', icon: IconHistory },
+            { label: 'Tasks', path: '/cleaner/tasks', pageKey: 'cleaner-tasks', icon: IconTasks },
+            { label: 'History', path: '/cleaner/history', pageKey: 'cleaner-history', icon: IconHistory },
           ],
         },
       ]
@@ -264,11 +264,13 @@ export default function AppShell({ role }) {
   const roleTitle =
     role === 'platform'
       ? 'Platform Admin'
-      : profile?.role === 'org_admin'
-        ? 'Organization Admin'
-        : profile?.role === 'admin'
-          ? 'Operations Admin'
-          : 'Staff Member'
+      : profile?.role_name
+        ? profile.role_name
+        : profile?.role === 'org_admin'
+          ? 'Organization Admin'
+          : profile?.role === 'admin'
+            ? 'Operations Admin'
+            : 'Staff Member'
 
   function handleQuickJump(event) {
     event.preventDefault()

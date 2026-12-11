@@ -1,7 +1,7 @@
 import { getAdminClient } from '../lib/serverSupabase.js'
 import { verifyTenantCaller, json, poolForDb, pgIdent } from './media/_tenant.js'
 import { writeAuditLog } from '../lib/audit.js'
-import { requirePageAccess } from '../lib/pageAccess.js'
+import { requireAnyPageAccess, requirePageAccess } from '../lib/pageAccess.js'
 
 const ALLOWED_ADMIN_STATUSES = ['ready', 'check_in', 'check_out']
 const ALLOWED_CLEANER_STATUSES = ['clean_start', 'clean_finished']
@@ -19,34 +19,21 @@ export default async function handler(request, response) {
   }
 
   const { userId, profile, organization } = caller
-  const pageCaller = await requirePageAccess(
-    request,
-    response,
-    profile.role === 'cleaner' ? 'cleaner-tasks' : 'room-tasks',
-  )
-  if (!pageCaller) return
-
   const { roomId, status, statusTime, mediaId } = request.body || {}
 
   if (!roomId || !status) {
     return json(response, 400, { error: 'Room ID and status are required' })
   }
 
-  const isStaff = profile.role === 'org_admin' || profile.role === 'admin'
-  const isCleaner = profile.role === 'cleaner'
-
-  if (isCleaner && !ALLOWED_CLEANER_STATUSES.includes(status)) {
-    return json(response, 403, {
-      error: 'Cleaning staff can only update status to clean_start or clean_finished',
-    })
+  const allValid = [...ALLOWED_ADMIN_STATUSES, ...ALLOWED_CLEANER_STATUSES]
+  if (!allValid.includes(status)) {
+    return json(response, 400, { error: `Invalid room status: ${status}` })
   }
 
-  if (isStaff && !ALLOWED_ADMIN_STATUSES.includes(status)) {
-    const allValid = [...ALLOWED_ADMIN_STATUSES, ...ALLOWED_CLEANER_STATUSES]
-    if (!allValid.includes(status)) {
-      return json(response, 400, { error: `Invalid room status: ${status}` })
-    }
-  }
+  const pageCaller = ALLOWED_CLEANER_STATUSES.includes(status)
+    ? await requireAnyPageAccess(request, response, ['cleaner-tasks', 'room-tasks'])
+    : await requirePageAccess(request, response, 'room-tasks')
+  if (!pageCaller) return
 
   const timestamp = statusTime ? new Date(statusTime).toISOString() : new Date().toISOString()
   const rawSchema = organization.schema_name
@@ -54,6 +41,62 @@ export default async function handler(request, response) {
   // Try service-role Supabase client (needs grant-service-role-tenant.sql to be run once)
   let updated = false
   const { client: serverClient, error: clientError } = getAdminClient()
+
+  // Cleaning must start from an actual room-clean assignment owned by this user.
+  // This prevents rooms entering clean_start with nobody assigned.
+  if (status === 'clean_start') {
+    if (clientError || !serverClient) {
+      return json(response, 503, { error: 'Could not verify the room-clean assignment.' })
+    }
+
+    const tenantDb = serverClient.schema(rawSchema)
+    const { data: room, error: roomError } = await tenantDb
+      .from('rooms')
+      .select('room_id, current_status')
+      .eq('room_id', roomId)
+      .maybeSingle()
+    if (roomError || !room) {
+      return json(response, 404, { error: 'Room not found.' })
+    }
+    if (room.current_status !== 'check_out') {
+      return json(response, 409, { error: 'Room must be Checked Out before cleaning can start.' })
+    }
+
+    const { data: assignments, error: assignmentError } = await tenantDb
+      .from('daily_assignments')
+      .select('id')
+      .eq('cleaner_id', userId)
+      .order('id', { ascending: false })
+      .limit(300)
+    if (assignmentError) {
+      return json(response, 500, { error: 'Could not verify the assigned cleaning staff.' })
+    }
+
+    const assignmentIds = (assignments || []).map((assignment) => assignment.id)
+    let matchingTask = null
+    if (assignmentIds.length) {
+      const { data: tasks, error: taskError } = await tenantDb
+        .from('daily_tasks')
+        .select('id, task_name')
+        .in('assignment_id', assignmentIds)
+        .eq('room_id', roomId)
+        .order('id', { ascending: false })
+        .limit(20)
+      if (taskError) {
+        return json(response, 500, { error: 'Could not verify the room-clean task.' })
+      }
+      matchingTask = (tasks || []).find((task) => {
+        const name = String(task.task_name || '').toLowerCase()
+        return name.includes('room') && name.includes('clean')
+      })
+    }
+
+    if (!matchingTask) {
+      return json(response, 409, {
+        error: 'Cleaning cannot start because this room is not assigned to you.',
+      })
+    }
+  }
 
   if (!clientError && serverClient) {
     const tryRow = async (row) => {

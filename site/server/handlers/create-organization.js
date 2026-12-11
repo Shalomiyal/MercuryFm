@@ -3,6 +3,7 @@ import { createDbPool } from '../lib/dbPool.js'
 import { generateTemporaryPassword } from '../lib/passwords.js'
 import { issueCode, isValidEmail, normalizeEmail } from '../lib/emailVerification.js'
 import { writeAuditLog } from '../lib/audit.js'
+import { isEmailCodeVerificationEnabled } from '../lib/featureFlags.js'
 
 function json(response, status, body) {
   response.setHeader('Content-Type', 'application/json')
@@ -78,6 +79,7 @@ export default async function handler(request, response) {
     if (createError) throw createError
     authUserId = authData.user.id
 
+    const verificationEnabled = isEmailCodeVerificationEnabled()
     const { error: profileError } = await serverClient
       .from('profiles')
       .insert({
@@ -85,7 +87,7 @@ export default async function handler(request, response) {
         full_name: orgAdminFullName.trim(),
         role: 'org_admin',
         org_id: organizationId,
-        email_verified: false,
+        email_verified: !verificationEnabled,
         must_change_password: true,
       })
     if (profileError) throw profileError
@@ -101,15 +103,17 @@ export default async function handler(request, response) {
     })
 
     let verificationDelivered = false
-    try {
-      const codeResult = await issueCode({
-        email: normalizedEmail,
-        fullName: String(orgAdminFullName).trim(),
-        userId: authUserId,
-      })
-      verificationDelivered = Boolean(codeResult.delivered)
-    } catch (error) {
-      console.warn('create-organization verification email failed:', error?.message || error)
+    if (verificationEnabled) {
+      try {
+        const codeResult = await issueCode({
+          email: normalizedEmail,
+          fullName: String(orgAdminFullName).trim(),
+          userId: authUserId,
+        })
+        verificationDelivered = Boolean(codeResult.delivered)
+      } catch (error) {
+        console.warn('create-organization verification email failed:', error?.message || error)
+      }
     }
 
     return json(response, 201, {

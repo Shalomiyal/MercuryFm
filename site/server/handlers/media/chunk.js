@@ -22,9 +22,6 @@ export default async function handler(request, response) {
     console.error('media chunk auth failed', error)
     return json(response, error.status || 500, { error: 'Authentication failed' })
   }
-  if (caller.profile.role !== 'cleaner') {
-    return json(response, 403, { error: 'Cleaner access required' })
-  }
   const { mediaId, chunkIndex, dataBase64 } = request.body || {}
   if (!mediaId ||
       !Number.isInteger(Number(chunkIndex)) ||

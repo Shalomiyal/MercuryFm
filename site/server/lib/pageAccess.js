@@ -6,7 +6,7 @@ export async function verifyPageCaller(request) {
     return { error: { status: 500, message: 'Server authentication is not configured' } }
   }
 
-  const { userId, error: authError } = await verifyUser(request)
+  const { auth, userId, error: authError } = await verifyUser(request)
   if (authError) return { error: authError }
 
   const { data: profile, error: profileError } = await client
@@ -19,7 +19,7 @@ export async function verifyPageCaller(request) {
     return { error: { status: 403, message: 'Account profile could not be verified' } }
   }
 
-  return { client, userId, profile, error: null }
+  return { client, auth, userId, profile, error: null }
 }
 
 export async function requirePageAccess(request, response, pageKey) {

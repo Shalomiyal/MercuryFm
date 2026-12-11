@@ -10,6 +10,7 @@ import {
 import { supabase } from '../lib/supabase'
 import { clearTenantCache } from '../lib/db'
 import { apiUrl } from '../lib/api'
+import { EMAIL_CODE_VERIFICATION_ENABLED } from '../lib/featureFlags'
 
 const AuthContext = createContext(null)
 
@@ -33,6 +34,8 @@ async function loadProfile(userId) {
               ...payload.profile,
               full_name: tenantUser.full_name ?? payload.profile.full_name,
               phone: tenantUser.phone ?? null,
+              role_id: tenantUser.role_id ?? null,
+              role_name: tenantUser.role_name ?? null,
               is_active: tenantUser.is_active ?? null,
               must_change_password:
                 tenantUser.must_change_password ?? payload.profile.must_change_password,
@@ -75,6 +78,8 @@ async function loadProfile(userId) {
             ...data,
             full_name: tenantUser[0].full_name,
             phone: tenantUser[0].phone,
+            role_id: tenantUser[0].role_id ?? null,
+            role_name: tenantUser[0].role_name ?? null,
             is_active: tenantUser[0].is_active,
             must_change_password: tenantUser[0].must_change_password,
           }
@@ -131,21 +136,29 @@ export function AuthProvider({ children }) {
       const { profile: nextProfile, schemaName: nextSchema } =
         await loadProfile(nextSession.user.id)
       if (active) {
-        setProfile(nextProfile)
+        let mergedProfile = nextProfile
         setSchemaName(nextSchema)
         const canLoadPages =
           nextProfile &&
-          nextProfile.email_verified !== false &&
+          (!EMAIL_CODE_VERIFICATION_ENABLED || nextProfile.email_verified !== false) &&
           !nextProfile.must_change_password
         if (canLoadPages) {
           try {
             const nextPages = await loadPageAccess(nextSession.access_token)
-            if (active) setPages(nextPages)
+            if (active) {
+              setPages(nextPages)
+              mergedProfile = {
+                ...nextProfile,
+                pages: nextPages,
+                pageKeys: nextPages.map((p) => p.key),
+              }
+            }
           } catch {
             if (active) setPageAccessError(true)
           }
         }
         if (active) {
+          setProfile(mergedProfile)
           setPageAccessLoading(false)
           setLoading(false)
         }
@@ -186,18 +199,31 @@ export function AuthProvider({ children }) {
     }
     const { profile: nextProfile, schemaName: nextSchema } =
       await loadProfile(currentSession.user.id)
-    setProfile(nextProfile)
     setSchemaName(nextSchema)
-    if (nextProfile && nextProfile.email_verified !== false && !nextProfile.must_change_password) {
+    if (
+      nextProfile &&
+      (!EMAIL_CODE_VERIFICATION_ENABLED || nextProfile.email_verified !== false) &&
+      !nextProfile.must_change_password
+    ) {
       try {
-        setPages(await loadPageAccess(currentSession.access_token))
+        const nextPages = await loadPageAccess(currentSession.access_token)
+        const mergedProfile = {
+          ...nextProfile,
+          pages: nextPages,
+          pageKeys: nextPages.map((p) => p.key),
+        }
+        setPages(nextPages)
+        setProfile(mergedProfile)
         setPageAccessError(false)
+        return mergedProfile
       } catch {
         setPages([])
+        setProfile(nextProfile)
         setPageAccessError(true)
       }
     } else {
       setPages([])
+      setProfile(nextProfile)
       setPageAccessError(false)
     }
     return nextProfile
@@ -206,7 +232,7 @@ export function AuthProvider({ children }) {
   const refreshPageAccess = useCallback(async () => {
     const { data: { session: currentSession } } = await supabase.auth.getSession()
     if (!currentSession?.access_token || !profile ||
-        profile.email_verified === false || profile.must_change_password) {
+        (EMAIL_CODE_VERIFICATION_ENABLED && profile.email_verified === false) || profile.must_change_password) {
       setPages([])
       setPageAccessError(false)
       return []
@@ -215,6 +241,15 @@ export function AuthProvider({ children }) {
     try {
       const currentPages = await loadPageAccess(currentSession.access_token)
       setPages(currentPages)
+      setProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              pages: currentPages,
+              pageKeys: currentPages.map((p) => p.key),
+            }
+          : prev,
+      )
       setPageAccessError(false)
       return currentPages
     } catch {

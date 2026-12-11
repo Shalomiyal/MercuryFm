@@ -14,7 +14,40 @@ import TemplatesManager from '../components/tasks/TemplatesManager'
 import { formatDate } from '../lib/format'
 
 function today() {
-  return new Date().toISOString().slice(0, 10)
+  const now = new Date()
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const d = String(now.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function yesterday() {
+  const now = new Date()
+  now.setDate(now.getDate() - 1)
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const d = String(now.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function isTaskOverdue(task, workDateStr, now = new Date()) {
+  if (!workDateStr || task?.isCompleted) return false
+  const todayStr = today()
+  const nowHHMM = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+  const finishBy = String(task.finish_by || '').slice(0, 5)
+  const startBy = String(task.start_by || '').slice(0, 5)
+  const isOvernight = Boolean(startBy && finishBy && startBy > finishBy)
+
+  if (workDateStr < todayStr) {
+    if (isOvernight && workDateStr === yesterday()) {
+      return Boolean(finishBy && nowHHMM > finishBy)
+    }
+    return true
+  }
+  if (workDateStr === todayStr && finishBy && !isOvernight) {
+    return nowHHMM > finishBy
+  }
+  return false
 }
 
 function isSchemaError(error) {
@@ -179,11 +212,13 @@ export default function DailyTasksPage() {
           // Extract reserved branch/room fields — show as task details, not custom fields
           const branch = allFields.find((f) => f.field_name === '__branch__')?.field_value || task.branch_id || ''
           const room   = allFields.find((f) => f.field_name === '__room__')?.field_value   || task.room_id   || ''
+          const isCompleted = runs.some((run) => run.state === 'completed')
           return {
             ...task,
             branch,
             room,
-            isCompleted: runs.some((run) => run.state === 'completed'),
+            isCompleted,
+            isOverdue: !isCompleted && isTaskOverdue(task, assignment.work_date),
             fields: allFields.filter((f) => f.field_name !== '__branch__' && f.field_name !== '__room__'),
           }
         }),
@@ -763,6 +798,18 @@ export default function DailyTasksPage() {
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                             <strong>{task.task_name}</strong>
                             {task.isCompleted && <StatusBadge status="completed" label="Completed" />}
+                            {!task.isCompleted && task.isOverdue && (
+                              <span
+                                className="task-state state-overdue"
+                                style={{
+                                  background: 'rgba(220, 38, 38, 0.14)',
+                                  color: '#dc2626',
+                                  border: '1px solid rgba(220, 38, 38, 0.3)',
+                                }}
+                              >
+                                Overdue
+                              </span>
+                            )}
                           </div>
                           {(task.branch || task.room) && (
                             <span style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>
@@ -809,6 +856,18 @@ export default function DailyTasksPage() {
                           <strong>{task.task_name}</strong>
                           <div className="time-chip-group">
                             {task.isCompleted && <StatusBadge status="completed" label="Completed" />}
+                            {!task.isCompleted && task.isOverdue && (
+                              <span
+                                className="task-state state-overdue"
+                                style={{
+                                  background: 'rgba(220, 38, 38, 0.14)',
+                                  color: '#dc2626',
+                                  border: '1px solid rgba(220, 38, 38, 0.3)',
+                                }}
+                              >
+                                Overdue
+                              </span>
+                            )}
                             {schemaReady && task.start_by && <span className="time-chip start">Starts {task.start_by}</span>}
                             <span className="time-chip">Finish {task.finish_by}</span>
                             {task.branch && <span className="time-chip">📍 {task.branch}{task.room ? ` · ${task.room}` : ''}</span>}

@@ -1,5 +1,6 @@
 import { adminClient } from '../lib/serverSupabase.js'
 import { isValidEmail, normalizeEmail } from '../lib/emailVerification.js'
+import { isForgotPasswordEnabled } from '../lib/featureFlags.js'
 
 function json(response, status, body) {
   response.setHeader('Content-Type', 'application/json')
@@ -10,6 +11,11 @@ function json(response, status, body) {
 // Caller must supply: organizationId (slug), email, nic.
 // If email + NIC match the member record, password is reset to NIC.
 export default async function handler(request, response) {
+  if (!isForgotPasswordEnabled()) {
+    return json(response, 403, {
+      error: 'Password recovery is disabled. Contact your administrator.',
+    })
+  }
   if (request.method !== 'POST') {
     return json(response, 405, { error: 'Method not allowed' })
   }

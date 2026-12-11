@@ -777,6 +777,9 @@ begin
   if to_regprocedure('public.apply_page_access_policies_to_schema(text)') is not null then
     perform public.apply_page_access_policies_to_schema(s);
   end if;
+  if to_regprocedure('public.apply_custom_roles_to_schema(text)') is not null then
+    perform public.apply_custom_roles_to_schema(s);
+  end if;
   perform public.refresh_exposed_schemas();
   return oid;
 end $fn$;

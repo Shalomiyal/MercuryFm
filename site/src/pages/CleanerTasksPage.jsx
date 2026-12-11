@@ -23,9 +23,63 @@ import { formatTime, friendlyError } from '../lib/format'
 import { isRoomCleaningTask } from '../lib/taskLock'
 import { statusLabel } from '../lib/rooms'
 import ShiftBanner from '../components/ShiftBanner'
+import TaskResetModal from '../components/TaskResetModal'
+import { useToast } from '../components/ui/ToastProvider'
 
 function today() {
-  return new Date().toISOString().slice(0, 10)
+  const now = new Date()
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const d = String(now.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function yesterday() {
+  const now = new Date()
+  now.setDate(now.getDate() - 1)
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const d = String(now.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function dateDaysAgo(days) {
+  const value = new Date()
+  value.setHours(12, 0, 0, 0)
+  value.setDate(value.getDate() - days)
+  const y = value.getFullYear()
+  const m = String(value.getMonth() + 1).padStart(2, '0')
+  const d = String(value.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function formatAssignedDate(workDate) {
+  if (!workDate) return ''
+  const [y, m, d] = String(workDate).split('-').map(Number)
+  if (!y || !m || !d) return workDate
+  return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' }).format(
+    new Date(y, m - 1, d),
+  )
+}
+
+function isTaskOverdue(task, now = new Date()) {
+  if (!task?.workDate) return false
+  const todayStr = today()
+  const nowHHMM = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+  const finishBy = String(task.finish_by || '').slice(0, 5)
+  const startBy = String(task.start_by || '').slice(0, 5)
+  const isOvernight = Boolean(startBy && finishBy && startBy > finishBy)
+
+  if (task.workDate < todayStr) {
+    if (isOvernight && task.workDate === yesterday()) {
+      return Boolean(finishBy && nowHHMM > finishBy)
+    }
+    return true
+  }
+  if (task.workDate === todayStr && finishBy && !isOvernight) {
+    return nowHHMM > finishBy
+  }
+  return false
 }
 
 function taskRunOf(task) {
@@ -73,6 +127,7 @@ function isSchemaError(error) {
 }
 
 export default function CleanerTasksPage() {
+  const { toast } = useToast()
   const { schemaName, profile } = useAuth()
   const { revision } = useDataRefresh()
   const [tasks, setTasks] = useState([])
@@ -107,6 +162,7 @@ export default function CleanerTasksPage() {
   const [fieldDrafts, setFieldDrafts] = useState([])
   const [detailsError, setDetailsError] = useState('')
   const [detailsSaving, setDetailsSaving] = useState(false)
+  const [resetTask, setResetTask] = useState(null)
 
   async function loadTasks() {
     setLoading(true)
@@ -151,15 +207,13 @@ export default function CleanerTasksPage() {
       .from('daily_assignments')
       .select('id, work_date, daily_tasks(id, task_name, start_by, finish_by, branch_id, room_id, daily_task_field_values(id, field_name, field_value, sort_order), task_runs(id, run_date, cleaner_id, branch_id, room_id, started_at, start_photo_id, finished_at, finish_video_id, state, start_photo:media!start_photo_id(storage_path, thumb_path), finish_video:media!finish_video_id(storage_path, thumb_path))))')
       .eq('cleaner_id', cleanerId)
-      .eq('work_date', today())
-      .order('work_date')
+      .order('work_date', { ascending: true })
     if (result.error && isSchemaError(result.error)) {
       result = await orgDb
         .from('daily_assignments')
         .select('id, work_date, daily_tasks(id, task_name, finish_by, task_runs(id, run_date, cleaner_id, started_at, start_photo_id, finished_at, finish_video_id, state))')
         .eq('cleaner_id', cleanerId)
-        .eq('work_date', today())
-        .order('work_date')
+        .order('work_date', { ascending: true })
     }
     if (result.error) {
       setError(friendlyError(result.error))
@@ -187,10 +241,15 @@ export default function CleanerTasksPage() {
         }),
       )
       setTasks(
-        allTasks.sort((left, right) =>
-          String(left.start_by || '99:99').localeCompare(String(right.start_by || '99:99')) ||
-          String(left.finish_by).localeCompare(String(right.finish_by)),
-        ),
+        allTasks
+          // Keep unfinished night-shift work in My Tasks across midnight. It
+          // expires to History only after three calendar days.
+          .filter((task) => taskState(task) !== 'completed' && task.workDate > dateDaysAgo(3))
+          .sort((left, right) =>
+            String(left.workDate || '').localeCompare(String(right.workDate || '')) ||
+            String(left.start_by || '99:99').localeCompare(String(right.start_by || '99:99')) ||
+            String(left.finish_by).localeCompare(String(right.finish_by)),
+          ),
       )
     }
     setLoading(false)
@@ -431,7 +490,7 @@ export default function CleanerTasksPage() {
     <section className="content-page cleaner-page">
       <div className="page-heading cleaner-heading">
         <div>
-          <p className="eyebrow">Today</p>
+          <p className="eyebrow">Active tasks</p>
           <h2>My tasks</h2>
         </div>
       </div>
@@ -443,23 +502,24 @@ export default function CleanerTasksPage() {
           ['all', 'All'],
           ['not_started', 'Not started'],
           ['in_progress', 'In progress'],
-          ['completed', 'Completed'],
         ].map(([value, label]) => (
           <button type="button" key={value} className={filter === value ? 'active' : ''} onClick={() => setFilter(value)}>{label}</button>
         ))}
       </div>
 
       {loading ? (
-        <div className="page-state-inline">Loading today's tasks...</div>
+        <div className="page-state-inline">Loading active tasks...</div>
       ) : error ? (
         <div className="empty-state error" role="alert"><p>{error}</p><button type="button" className="secondary-button" onClick={loadTasks}>Retry</button></div>
       ) : visibleTasks.length === 0 ? (
-        <div className="empty-state"><p>No tasks match this filter.</p></div>
+        <div className="empty-state"><p>No active tasks match this filter.</p></div>
       ) : (
         <div className="cleaner-task-grid">
           {taskPagination.visible(visibleTasks).map((task) => {
             const state = taskState(task)
             const run = taskRunOf(task)
+            const overdue = state !== 'completed' && isTaskOverdue(task)
+            const assignedLabel = formatAssignedDate(task.workDate)
             const assignedRoom = resolveTaskRoom(task, rooms)
             const effectiveRoomId = task.room_id || assignedRoom?.room_id || ''
             const roomStatus = assignedRoom?.current_status
@@ -472,16 +532,38 @@ export default function CleanerTasksPage() {
                   <div>
                     <p className="eyebrow">
                       {task.start_by ? `${task.start_by} – ${task.finish_by}` : `Finish by ${task.finish_by}`}
+                      {assignedLabel ? ` · Assigned ${assignedLabel}` : ''}
                     </p>
                     <h3>{task.task_name}</h3>
                   </div>
-                  <span className={`task-state state-${state}`}>
-                    {state === 'not_started' ? 'Not started' : state === 'in_progress' ? 'In progress' : 'Completed'}
-                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                    {overdue && (
+                      <span
+                        className="task-state state-overdue"
+                        style={{
+                          background: 'rgba(220, 38, 38, 0.14)',
+                          color: '#dc2626',
+                          border: '1px solid rgba(220, 38, 38, 0.3)',
+                        }}
+                      >
+                        Overdue
+                      </span>
+                    )}
+                    <span className={`task-state state-${state}`}>
+                      {state === 'not_started' ? 'Not started' : state === 'in_progress' ? 'In progress' : 'Completed'}
+                    </span>
+                  </div>
                 </div>
                 {run?.started_at && <p className="task-meta">Started {formatTime(run.started_at)}</p>}
                 {run?.finished_at && <p className="task-meta">Finished {formatTime(run.finished_at)}</p>}
 {!isRoomCleaningTask(task) && task.branch_id && <p className="task-meta">Location: {task.branch_id}</p>}
+                {isRoomCleaningTask(task) && (task.branch_id || effectiveRoomId) && (
+                  <p className="task-meta room-clean-location">
+                    <strong>Branch:</strong> {task.branch_id || '—'}
+                    <span aria-hidden="true"> · </span>
+                    <strong>Room:</strong> {effectiveRoomId || '—'}
+                  </p>
+                )}
 
                 {isLocked && (
                   <div
@@ -573,9 +655,12 @@ export default function CleanerTasksPage() {
                     )
                   )}
                   {state === 'in_progress' && (
-                    <button type="button" className="primary-button task-action" onClick={() => openAction(task, 'finish')}>
-                      Finish task
-                    </button>
+                    <>
+                      <button type="button" className="secondary-button task-action" onClick={() => setResetTask(task)}>Reset</button>
+                      <button type="button" className="primary-button task-action" onClick={() => openAction(task, 'finish')}>
+                        Finish task
+                      </button>
+                    </>
                   )}
                   {state === 'completed' && <button type="button" className="secondary-button task-action" disabled>Completed</button>}
                 </div>
@@ -587,6 +672,16 @@ export default function CleanerTasksPage() {
       <LoadMoreButton
         remaining={taskPagination.remaining}
         onClick={taskPagination.showMore}
+      />
+
+      <TaskResetModal
+        task={resetTask}
+        currentState="in_progress"
+        onClose={() => setResetTask(null)}
+        onReset={async () => {
+          toast('Task returned to Not started.', { tone: 'success' })
+          await loadTasks()
+        }}
       />
 
       {selectedTask && (

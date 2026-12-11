@@ -3,6 +3,11 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import { supabase } from '../lib/supabase'
+import {
+  EMAIL_CODE_VERIFICATION_ENABLED,
+  FORGOT_PASSWORD_ENABLED,
+  SIGNUP_ENABLED,
+} from '../lib/featureFlags'
 import BrandLogo from '../components/ui/BrandLogo'
 import PasswordInput from '../components/ui/PasswordInput'
 
@@ -23,7 +28,7 @@ function readSavedOrganization(email) {
 }
 
 export default function LoginPage() {
-  const { session, profile, loading, signIn, signOut } = useAuth()
+  const { session, profile, pages, pageAccessLoading, loading, signIn, signOut } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const [organizationId, setOrganizationId] = useState('')
@@ -49,8 +54,8 @@ export default function LoginPage() {
   }, [])
 
   useEffect(() => {
-    if (!loading && session && profile) {
-      if (profile.email_verified === false) {
+    if (!loading && !pageAccessLoading && session && profile) {
+      if (EMAIL_CODE_VERIFICATION_ENABLED && profile.email_verified === false) {
         navigate('/verify-email', {
           replace: true,
           state: { email: session.user.email },
@@ -61,14 +66,17 @@ export default function LoginPage() {
         navigate('/change-password', { replace: true })
         return
       }
-      const destination = profile.role === 'platform_admin'
-        ? '/platform'
-        : profile.role === 'cleaner'
-          ? '/cleaner/tasks'
-          : '/admin'
+      const firstAllowed = pages?.find((p) => p?.route)?.route
+      const destination =
+        firstAllowed ||
+        (profile.role === 'platform_admin'
+          ? '/platform'
+          : profile.role === 'cleaner'
+            ? '/cleaner/tasks'
+            : '/admin')
       navigate(destination, { replace: true, state: location.state })
     }
-  }, [loading, session, profile, navigate, location.state])
+  }, [loading, pageAccessLoading, session, profile, pages, navigate, location.state])
 
   function updateEmail(value) {
     setEmail(value)
@@ -162,7 +170,7 @@ export default function LoginPage() {
       setError('Invalid organization, email or password.')
       return
     }
-    if (profileRow.email_verified === false) {
+    if (EMAIL_CODE_VERIFICATION_ENABLED && profileRow.email_verified === false) {
       await signOut()
       setSubmitting(false)
       navigate('/verify-email', { replace: true, state: { email: email.trim() } })
@@ -257,9 +265,17 @@ export default function LoginPage() {
           <button className="primary-button" type="submit" disabled={submitting}>
             {submitting ? 'Signing in...' : 'Sign in'}
           </button>
-          <button type="button" className="text-button" onClick={forgotPassword}>Forgot password?</button>
+          {FORGOT_PASSWORD_ENABLED && (
+            <button type="button" className="text-button" onClick={forgotPassword}>Forgot password?</button>
+          )}
           <p className="signup-row">
-            Don&apos;t have an account? <Link to="/signup">Sign up</Link>
+            {SIGNUP_ENABLED ? (
+              <>
+                Don&apos;t have an account? <Link to="/signup">Sign up</Link>
+              </>
+            ) : (
+              'Contact your administrator for an account.'
+            )}
           </p>
         </form>
       </section>

@@ -4,6 +4,7 @@ import { rateLimit, clientIp } from '../lib/emailVerification.js'
 import { writeAuditLog } from '../lib/audit.js'
 import { sendRateLimited } from '../lib/rateLimit.js'
 import { requirePageAccess } from '../lib/pageAccess.js'
+import { isSignupEnabled } from '../lib/featureFlags.js'
 
 function json(response, status, body) {
   response.setHeader('Content-Type', 'application/json')
@@ -11,6 +12,11 @@ function json(response, status, body) {
 }
 
 export default async function handler(request, response) {
+  if (!isSignupEnabled()) {
+    return json(response, 403, {
+      error: 'Public signup and invites are disabled. Contact your administrator.',
+    })
+  }
   if (request.method !== 'POST') {
     return json(response, 405, { error: 'Method not allowed' })
   }

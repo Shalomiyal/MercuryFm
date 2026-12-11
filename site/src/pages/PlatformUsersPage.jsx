@@ -1,13 +1,23 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { apiPostAuthed } from '../lib/api'
+import { useAuth } from '../contexts/AuthContext'
 import { useDataRefresh } from '../contexts/DataRefreshContext'
 import { useConfirm } from '../components/ui/ConfirmProvider'
 import { usePagination } from '../hooks/usePagination'
 import LoadMoreButton from '../components/ui/LoadMoreButton'
+import PasswordInput from '../components/ui/PasswordInput'
 import { friendlyError } from '../lib/format'
 
+function generateClientTempPassword() {
+  const bytes = new Uint8Array(12)
+  crypto.getRandomValues(bytes)
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%'
+  return Array.from(bytes, (b) => chars[b % chars.length]).join('') + 'A1!'
+}
+
 export default function PlatformUsersPage() {
+  const { profile } = useAuth()
   const { revision } = useDataRefresh()
   const confirm = useConfirm()
   const [users, setUsers] = useState([])
@@ -23,6 +33,11 @@ export default function PlatformUsersPage() {
   const [busyUserId, setBusyUserId] = useState(null)
   const [editingUser, setEditingUser] = useState(null)
   const [newRole, setNewRole] = useState('')
+  const [resetTarget, setResetTarget] = useState(null)
+  const [resetPasswordInput, setResetPasswordInput] = useState('')
+  const [resetResultPassword, setResetResultPassword] = useState('')
+  const [resetError, setResetError] = useState('')
+  const [copied, setCopied] = useState(false)
 
   async function loadData() {
     setLoading(true)
@@ -73,6 +88,51 @@ export default function PlatformUsersPage() {
     } finally {
       setBusyUserId(null)
       setEditingUser(null)
+    }
+  }
+
+  function openResetDialog(user) {
+    setResetTarget(user)
+    setResetPasswordInput('')
+    setResetResultPassword('')
+    setResetError('')
+    setCopied(false)
+    setActionError('')
+    setSuccess('')
+  }
+
+  async function copyPassword(value) {
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch {
+      /* ignore */
+    }
+  }
+
+  async function submitResetPassword(event) {
+    event.preventDefault()
+    if (!resetTarget) return
+    setResetError('')
+    if (resetPasswordInput && resetPasswordInput.length < 8) {
+      setResetError('Temporary password must be at least 8 characters.')
+      return
+    }
+    setBusyUserId(resetTarget.id)
+    try {
+      const res = await apiPostAuthed('/manage-user', {
+        action: 'reset_password',
+        userId: resetTarget.id,
+        temporaryPassword: resetPasswordInput || undefined,
+      })
+      setResetResultPassword(res.tempPassword || '')
+      setSuccess(res.message || `Password reset for ${resetTarget.fullName}.`)
+      await loadData()
+    } catch (err) {
+      setResetError(friendlyError(err))
+    } finally {
+      setBusyUserId(null)
     }
   }
 
@@ -221,7 +281,7 @@ export default function PlatformUsersPage() {
         <div className="template-grid">
           {userPagination.visible(filteredUsers).map((u) => {
             const isBusy = busyUserId === u.id
-            const isSelf = u.role === 'platform_admin'
+            const isSelf = u.id === profile?.id
             const badge = roleBadgeInfo(u.role)
             const initial = (u.fullName && u.fullName !== '—') ? u.fullName.charAt(0).toUpperCase() : (u.email ? u.email.charAt(0).toUpperCase() : 'U')
 
@@ -326,13 +386,7 @@ export default function PlatformUsersPage() {
                       type="button"
                       className="text-button"
                       disabled={isBusy}
-                      onClick={() =>
-                        runAction(
-                          'reset_password',
-                          { userId: u.id },
-                          `Reset password for ${u.fullName} (${u.email})? The current password will stop working.`,
-                        )
-                      }
+                      onClick={() => openResetDialog(u)}
                     >
                       Reset password
                     </button>
@@ -410,6 +464,71 @@ export default function PlatformUsersPage() {
             </form>
           </div>
         </dialog>
+      )}
+
+      {resetTarget && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={() => setResetTarget(null)}>
+          <section className="modal-sheet confirm-sheet" role="dialog" aria-modal="true" aria-labelledby="platform-reset-pw-title" onMouseDown={(e) => e.stopPropagation()}>
+            <div className="modal-heading">
+              <div>
+                <p className="eyebrow">Password reset</p>
+                <h2 id="platform-reset-pw-title">Reset password for {resetTarget.fullName}</h2>
+              </div>
+              <button type="button" className="icon-button" aria-label="Close" onClick={() => setResetTarget(null)}>×</button>
+            </div>
+            {resetResultPassword ? (
+              <div className="status-form">
+                <div className="success-banner" role="status">
+                  Temporary password: <strong>{resetResultPassword}</strong>
+                </div>
+                <p className="upload-help">
+                  Copy this password now and share it securely. It will not be shown again, and the user will be forced to set a new password on next login.
+                </p>
+                <div className="modal-actions">
+                  <button type="button" className="secondary-button" onClick={() => void copyPassword(resetResultPassword)}>
+                    {copied ? 'Copied' : 'Copy password'}
+                  </button>
+                  <button type="button" className="primary-button" onClick={() => setResetTarget(null)}>
+                    Done
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form className="status-form" onSubmit={submitResetPassword} noValidate>
+                <p className="confirm-body">
+                  The current password for <strong>{resetTarget.email}</strong> will stop working immediately, and they will be forced to change it on next login.
+                </p>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
+                  <div style={{ flex: 1 }}>
+                    <PasswordInput
+                      id="platform-reset-temp-password"
+                      label="Temporary password (optional)"
+                      value={resetPasswordInput}
+                      onChange={(e) => setResetPasswordInput(e.target.value)}
+                      placeholder="Leave blank to auto-generate"
+                      autoComplete="new-password"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    style={{ marginBottom: 12 }}
+                    onClick={() => setResetPasswordInput(generateClientTempPassword())}
+                  >
+                    Generate
+                  </button>
+                </div>
+                {resetError && <p className="form-error" role="alert">{resetError}</p>}
+                <div className="modal-actions">
+                  <button type="button" className="secondary-button" onClick={() => setResetTarget(null)}>Cancel</button>
+                  <button type="submit" className="primary-button" disabled={busyUserId === resetTarget.id}>
+                    {busyUserId === resetTarget.id ? 'Resetting...' : 'Reset password'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </section>
+        </div>
       )}
     </section>
   )

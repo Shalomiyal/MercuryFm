@@ -63,10 +63,11 @@
 - [ ] Organization users sign in with Organization ID, email, and password.
 - [ ] A wrong Organization ID or mismatched profile returns the generic login error.
 - [ ] A newly created org admin/admin/cleaner is forced to change the temporary password.
-- [ ] Password reset email opens `/auth/callback` and then `/reset-password`, where the password changes.
-- [ ] Platform owner and org admin sign in with email and password on their own pages.
-- [ ] Organization login requires Organization ID, email, and password.
-- [ ] Entering another organization's ID signs the user out with the generic login error.
-- [ ] First-login users are sent to forced password change or email verification.
-- [ ] Forgot password never switches SMS/phone; it sends a single-use email link.
-- [ ] Signup link creates the profile and shows the NIC initial password.
+- [ ] Unfinished tasks (`not_started` / `in_progress`) stay in the cleaner's active list after 12:00 AM and on subsequent days until finished, showing `Assigned <date>` and an `Overdue` badge when past `finish_by`.
+- [ ] Finishing a task (upload finish video) moves it to History immediately.
+- [ ] History shows finished tasks only (`state = completed`), filtered by `finished_at` date (today by default) with a date selector for past days.
+- [ ] Direct URL `/signup` redirects to `/login`; Login page shows "Contact your administrator for an account." and no Forgot Password link when flags are disabled.
+- [ ] `POST /api/start-signup`, `/api/send-signup-link`, `/api/send-code`, `/api/verify-code`, and `/api/reset-with-nic` return `403` when feature flags are `false`.
+- [ ] Org admin / admin can create, rename, and delete custom roles on Access Management (deletion is blocked if users are still assigned).
+- [ ] A custom-role user sees only granted pages in the sidebar and is redirected to their first allowed page if they open an ungranted URL directly.
+- [ ] Admin-created users and admin-reset users (with typed or generated temporary password) are forced to `/change-password` on next login and cannot access other routes until they set a new password.

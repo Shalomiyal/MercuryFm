@@ -1143,8 +1143,12 @@ dialog.dialog {
 }
 .permission-page-option input {
   flex: none;
-  margin: 3px 0 0;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin: 2px 0 0;
   accent-color: var(--color-brand-primary);
+  cursor: pointer;
 }
 .permission-page-copy {
   display: grid;
@@ -2027,27 +2031,42 @@ dialog.dialog {
 
 .password-field {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  align-items: stretch;
+  gap: 6px;
+  width: 100%;
 }
 .password-field input {
   flex: 1;
   min-width: 0;
 }
 .password-toggle {
-  min-height: 42px;
+  flex: none;
+  height: 38px;
+  min-height: 38px;
   padding: 0 12px;
-  border: 1px solid var(--color-border);
+  border: 1.5px solid var(--color-border);
   border-radius: 8px;
-  background: var(--color-surface);
+  background: var(--color-surface-subtle);
   color: var(--color-text-secondary);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background-color 0.15s;
 }
 .password-toggle:hover {
-  color: var(--color-text-primary);
-  border-color: #cbd5e1;
+  color: var(--color-brand-primary);
+  border-color: var(--color-brand-primary);
+  background: var(--color-brand-light);
+}
+[data-theme='dark'] .password-toggle {
+  background: var(--color-surface-subtle);
+  color: var(--color-text-secondary);
+  border-color: var(--color-border);
+}
+[data-theme='dark'] .password-toggle:hover {
+  color: #f3b8c1;
+  border-color: var(--color-brand-secondary);
+  background: var(--color-brand-light);
 }
 
 .load-more-wrap {
@@ -2818,7 +2837,7 @@ textarea,
 .search-field input,
 .login-card input,
 .custom-field-row input,
-.status-form input,
+.status-form input:not([type='checkbox']):not([type='radio']),
 .room-table input,
 .room-table select {
   width: 100%;
@@ -2847,7 +2866,7 @@ textarea,
 [data-theme='dark'] .search-field input,
 [data-theme='dark'] .login-card input,
 [data-theme='dark'] .custom-field-row input,
-[data-theme='dark'] .status-form input,
+[data-theme='dark'] .status-form input:not([type='checkbox']):not([type='radio']),
 [data-theme='dark'] .room-table input,
 [data-theme='dark'] .room-table select {
   border: 1px solid var(--color-border);
@@ -5665,4 +5684,637 @@ body {
 
 @media (min-width: 640px) {
   .shift-banner { max-width: 560px; }
+}
+
+/* ── Staff & Users: custom roles (create role button, roles tab, role editor) ── */
+.users-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.maroon-outline-button {
+  border-color: var(--color-brand-primary);
+  color: var(--color-brand-primary);
+  background: transparent;
+}
+.maroon-outline-button:hover:not(:disabled) {
+  border-color: var(--color-brand-hover);
+  color: var(--color-brand-hover);
+  background: var(--color-brand-light);
+}
+.maroon-outline-button:focus-visible {
+  outline: 2px solid var(--color-brand-primary);
+  outline-offset: 3px;
+}
+
+.users-tabs-bar {
+  margin: 4px 0 0;
+}
+.users-tabs-bar .segmented-tabs {
+  margin-bottom: 16px;
+}
+
+.roles-panel {
+  margin-top: 4px;
+}
+
+.role-card-desc {
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.role-card-pages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 14px;
+}
+
+.role-card-empty-pages {
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-style: italic;
+}
+
+.role-page-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--color-brand-border);
+  background: var(--color-brand-light);
+  color: var(--color-brand-primary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+[data-theme='dark'] .role-page-chip {
+  border-color: color-mix(in srgb, var(--color-brand-primary) 45%, transparent);
+  background: color-mix(in srgb, var(--color-brand-primary) 16%, transparent);
+  color: #f3b8c1;
+}
+
+/* Role editor modal */
+.role-editor-sheet {
+  display: flex;
+  flex-direction: column;
+  width: min(640px, 100%);
+  max-width: 640px;
+  max-height: min(660px, calc(100dvh - 32px));
+  padding: 18px 20px;
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.role-editor-sheet .modal-heading {
+  flex: none;
+  margin-bottom: 12px;
+}
+
+.role-editor-sheet .modal-heading h2 {
+  font-size: 17px;
+}
+
+.role-editor-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.role-editor-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 10px;
+  flex: none;
+}
+
+.role-editor-field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.role-editor-field label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.role-editor-sheet .modal-actions {
+  flex: none;
+  margin-top: 2px;
+  padding-top: 12px;
+}
+
+.role-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 2px 0 0;
+  min-height: 0;
+}
+
+.role-checklist.is-compact {
+  flex: 1;
+}
+
+.role-checklist-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  flex: none;
+}
+
+.role-checklist-title {
+  display: block;
+  color: var(--color-text-primary);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.role-checklist-count {
+  display: block;
+  margin-top: 1px;
+  color: var(--color-text-muted);
+  font-size: 11px;
+}
+
+.role-checklist-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.role-checklist-groups {
+  display: grid;
+  gap: 10px;
+}
+
+.role-checklist.is-compact .role-checklist-groups {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 4px;
+  align-content: start;
+}
+
+.role-checklist-group-title {
+  margin: 0 0 5px;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.role-checklist.is-compact .permission-page-list {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.role-checklist.is-compact .permission-page-option {
+  padding: 8px 10px;
+  gap: 8px;
+  border-radius: 8px;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.role-checklist.is-compact .permission-page-option:hover {
+  border-color: var(--color-brand-border);
+}
+
+.role-checklist.is-compact .permission-page-copy {
+  gap: 1px;
+}
+
+.role-checklist.is-compact .permission-page-copy strong {
+  font-size: 12.5px;
+  line-height: 1.25;
+}
+
+.role-checklist.is-compact .permission-page-copy small {
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+[data-theme='dark'] .maroon-outline-button {
+  color: #f3b8c1;
+  border-color: color-mix(in srgb, var(--color-brand-primary) 60%, transparent);
+}
+[data-theme='dark'] .maroon-outline-button:hover:not(:disabled) {
+  color: #ffffff;
+  background: color-mix(in srgb, var(--color-brand-primary) 22%, transparent);
+}
+
+/* ── Global UI/UX Polish: Forms, Modals, Cards, Toolbars, Dark Mode & Responsiveness ── */
+.search-field input {
+  padding-left: 36px !important;
+}
+
+.modal-backdrop {
+  padding: 16px;
+}
+
+.modal-sheet {
+  width: min(500px, 100%);
+  max-height: calc(100dvh - 32px);
+  padding: 20px 22px;
+  border-radius: 16px;
+}
+
+.modal-heading {
+  margin-bottom: 14px;
+}
+
+.modal-heading h2 {
+  font-size: 18px;
+}
+
+.modal-actions {
+  margin-top: 14px;
+  padding-top: 14px;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.status-form {
+  gap: 6px;
+}
+
+.status-form label {
+  margin: 6px 0 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.status-form label:first-child,
+.form-row-two label,
+.password-generate-row label {
+  margin-top: 0;
+}
+
+.form-row-two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.password-generate-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.password-generate-input {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.password-generate-row > .secondary-button {
+  height: 38px;
+  min-height: 38px;
+  padding: 0 14px;
+  flex: none;
+}
+
+.upload-help {
+  margin: 2px 0;
+  font-size: 12px;
+  color: var(--color-text-muted);
+  line-height: 1.4;
+}
+
+.status-form input:not([type='checkbox']):not([type='radio']),
+.status-form select,
+.password-field input {
+  height: 38px;
+  min-height: 38px;
+}
+
+.primary-button:focus-visible,
+.secondary-button:focus-visible,
+.icon-button:focus-visible,
+.text-button:focus-visible,
+.segmented-tab:focus-visible {
+  outline: 2px solid var(--color-brand-primary);
+  outline-offset: 2px;
+}
+
+.content-page {
+  padding: 24px 28px 44px;
+}
+
+.wt-page-header,
+.page-heading {
+  margin-bottom: 18px;
+}
+
+.wt-kpi-grid {
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.wt-stat-card {
+  padding: 15px 17px;
+  gap: 7px;
+}
+
+.toolbar {
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 12px 0 16px;
+}
+
+.toolbar > select {
+  width: auto;
+  min-width: 155px;
+  max-width: 240px;
+  flex: 0 1 auto;
+}
+
+.template-grid,
+.org-card-grid,
+.user-card-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(290px, 100%), 1fr));
+  gap: 14px;
+}
+
+.template-card,
+.org-card,
+.user-card {
+  padding: 18px;
+  border-radius: 14px;
+}
+
+.template-card-heading h3,
+.org-card-title h3 {
+  overflow-wrap: anywhere;
+}
+
+.template-card-heading p {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.user-actions {
+  margin-top: 12px;
+  padding-top: 12px;
+  gap: 6px;
+}
+
+[data-theme='dark'] .success-banner {
+  background: var(--color-success-bg);
+  border-color: var(--color-success-border);
+  border-left-color: var(--color-success);
+  color: #a7f3d0;
+}
+
+[data-theme='dark'] .notice {
+  background: var(--color-surface);
+  border-color: var(--color-border);
+  color: var(--color-text-secondary);
+}
+
+[data-theme='dark'] .notice.warning {
+  background: var(--color-warning-bg);
+  border-color: var(--color-warning-border);
+  color: #fde68a;
+}
+
+[data-theme='dark'] .notice.success {
+  background: var(--color-success-bg);
+  border-color: var(--color-success-border);
+  color: #a7f3d0;
+}
+
+[data-theme='dark'] .form-error {
+  color: #fca5a5;
+}
+
+[data-theme='dark'] .permission-user-card,
+[data-theme='dark'] .permission-note,
+[data-theme='dark'] .org-details div {
+  background: var(--color-surface);
+  border-color: var(--color-border);
+}
+
+[data-theme='dark'] .wt-table tbody tr:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+@media (max-width: 900px) {
+  .content-page {
+    padding: 18px 18px 32px;
+  }
+  .bookings-toolbar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .bookings-toolbar .search-field {
+    grid-column: 1 / -1;
+    max-width: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .modal-backdrop {
+    padding: 10px;
+  }
+  .modal-sheet {
+    padding: 16px;
+    max-height: calc(100dvh - 20px);
+    border-radius: 14px;
+  }
+  .modal-heading {
+    margin-bottom: 12px;
+  }
+  .role-editor-sheet {
+    max-width: 100%;
+    max-height: calc(100dvh - 20px);
+    padding: 14px 16px;
+    border-radius: 14px;
+  }
+  .role-editor-fields,
+  .form-row-two {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .role-checklist.is-compact .permission-page-list {
+    grid-template-columns: 1fr;
+  }
+  .role-editor-sheet .modal-actions {
+    flex-wrap: wrap;
+  }
+  .toolbar > select {
+    width: 100%;
+    max-width: none;
+  }
+  .users-header-actions {
+    width: 100%;
+  }
+  .users-header-actions > button {
+    flex: 1 1 140px;
+  }
+  .wt-toast-stack {
+    left: 12px;
+    right: 12px;
+    bottom: 72px;
+    max-width: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .password-generate-row {
+    flex-wrap: wrap;
+  }
+  .password-generate-row > .secondary-button {
+    width: 100%;
+  }
+  .bookings-toolbar {
+    grid-template-columns: 1fr;
+  }
+  .modal-actions > button {
+    flex: 1 1 auto;
+  }
+}
+.exchange-room-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border);
+}
+
+.exchange-choice-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.exchange-choice-card {
+  min-height: 92px;
+  padding: 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.exchange-choice-card strong,
+.exchange-choice-card small {
+  display: block;
+}
+
+.exchange-choice-card small {
+  margin-top: 5px;
+  color: var(--color-muted);
+  line-height: 1.35;
+}
+
+.exchange-choice-card.is-selected {
+  border-color: var(--color-brand-primary);
+  background: var(--color-brand-light);
+  box-shadow: 0 0 0 2px var(--color-brand-border);
+}
+
+@media (max-width: 520px) {
+  .exchange-choice-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .exchange-room-actions .secondary-button {
+    width: 100%;
+  }
+}
+.exchange-clean-button {
+  border-color: #f59e0b;
+  background: #fbbf24;
+  color: #422006;
+  box-shadow: 0 4px 10px rgba(245, 158, 11, 0.22);
+}
+
+.exchange-clean-button:hover:not(:disabled) {
+  border-color: #d97706;
+  background: #f59e0b;
+  color: #2b1603;
+}
+
+[data-theme='dark'] .exchange-clean-button {
+  border-color: #fbbf24;
+  background: #d97706;
+  color: #fff7d6;
+}
+.room-name-with-reset {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+
+.room-reset-button {
+  padding: 3px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.room-reset-button:hover {
+  border-color: var(--color-brand-primary);
+  background: var(--color-brand-light);
+  color: var(--color-brand-primary);
+}
+
+.room-reset-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.room-reset-summary span {
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface-subtle, var(--color-surface));
+}
+
+@media (max-width: 520px) {
+  .room-reset-summary {
+    grid-template-columns: 1fr;
+  }
+}
+.room-clean-location {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-surface-subtle, var(--color-surface));
 }

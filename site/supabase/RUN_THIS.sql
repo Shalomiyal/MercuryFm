@@ -2889,9 +2889,12 @@ begin
   end loop;
 end $do$;
 
+drop function if exists public.reset_room_to_previous_status(text, text);
+
 create or replace function public.reset_room_to_previous_status(
   p_room_id text,
-  p_reason text
+  p_reason text,
+  p_cleaner_id uuid default null
 ) returns jsonb
 language plpgsql
 security definer
@@ -2903,8 +2906,12 @@ declare
   v_role public.user_role;
   v_current public.room_status;
   v_previous public.room_status;
+  v_branch_id text;
   v_reason text := btrim(coalesce(p_reason, ''));
   v_deleted_booking_id uuid;
+  v_started boolean := false;
+  v_existing_task_id bigint;
+  v_existing_assignment_id bigint;
 begin
   if v_user_id is null then
     return jsonb_build_object('success', false, 'error', 'Authentication required');
@@ -2928,21 +2935,78 @@ begin
     return jsonb_build_object('success', false, 'error', 'Room management permission is required');
   end if;
 
-  execute format('select current_status from %I.rooms where room_id = $1 for update', v_schema)
-    into v_current using p_room_id;
+  execute format('select current_status, branch_id from %I.rooms where room_id = $1 for update', v_schema)
+    into v_current, v_branch_id using p_room_id;
   if v_current is null then
     return jsonb_build_object('success', false, 'error', 'Room or current status not found');
   end if;
 
-  execute format(
-    'select status from %I.room_status_history
-      where room_id = $1 and status is distinct from $2
-      order by status_time desc, id desc limit 1',
-    v_schema
-  ) into v_previous using p_room_id, v_current;
+  v_previous := case v_current
+    when 'ready' then 'clean_finished'::public.room_status
+    when 'clean_finished' then 'clean_start'::public.room_status
+    when 'clean_start' then 'check_out'::public.room_status
+    when 'check_out' then 'check_in'::public.room_status
+    when 'check_in' then 'ready'::public.room_status
+    else null
+  end;
 
   if v_previous is null then
     return jsonb_build_object('success', false, 'error', 'No previous status is available for this room');
+  end if;
+
+  if v_previous = 'check_out' then
+    execute format($sql$
+      select dt.id, dt.assignment_id,
+             exists (select 1 from %1$I.task_runs tr where tr.daily_task_id = dt.id)
+        from %1$I.daily_tasks dt
+          left join %1$I.daily_task_field_values branch_field
+            on branch_field.daily_task_id = dt.id and branch_field.field_name = '__branch__'
+          left join %1$I.daily_task_field_values room_field
+            on room_field.daily_task_id = dt.id and room_field.field_name = '__room__'
+         where lower(btrim(dt.task_name)) = 'room clean'
+           and coalesce(nullif(dt.branch_id, ''), branch_field.field_value) = $1
+           and coalesce(nullif(dt.room_id, ''), room_field.field_value) = $2
+         order by dt.id desc
+         limit 1
+         for update of dt
+    $sql$, v_schema)
+      into v_existing_task_id, v_existing_assignment_id, v_started
+      using v_branch_id, p_room_id;
+
+    if coalesce(v_started, false) then
+      execute format('delete from %I.task_runs where daily_task_id = $1', v_schema)
+        using v_existing_task_id;
+    end if;
+
+    if v_existing_task_id is not null then
+      execute format('delete from %I.daily_tasks where id = $1', v_schema) using v_existing_task_id;
+      execute format(
+        'delete from %1$I.daily_assignments a
+          where a.id = $1
+            and not exists (select 1 from %1$I.daily_tasks dt where dt.assignment_id = a.id)',
+        v_schema
+      ) using v_existing_assignment_id;
+    end if;
+  end if;
+
+  if v_current = 'clean_finished' and v_previous = 'clean_start' then
+    execute format($sql$
+      update %1$I.task_runs tr
+         set state = 'in_progress', finished_at = null, finish_video_id = null
+       where tr.id = (
+         select tr2.id
+           from %1$I.task_runs tr2
+           join %1$I.daily_tasks dt on dt.id = tr2.daily_task_id
+           left join %1$I.daily_task_field_values branch_field
+             on branch_field.daily_task_id = dt.id and branch_field.field_name = '__branch__'
+           left join %1$I.daily_task_field_values room_field
+             on room_field.daily_task_id = dt.id and room_field.field_name = '__room__'
+          where coalesce(nullif(tr2.branch_id, ''), nullif(dt.branch_id, ''), branch_field.field_value) = $1
+            and coalesce(nullif(tr2.room_id, ''), nullif(dt.room_id, ''), room_field.field_value) = $2
+          order by tr2.started_at desc, tr2.id desc
+          limit 1
+       )
+    $sql$, v_schema) using v_branch_id, p_room_id;
   end if;
 
   -- Reversing an accidental check-in back to Ready must also remove the active
@@ -2966,6 +3030,13 @@ begin
     v_schema
   ) using p_room_id, v_previous, v_user_id;
 
+  if v_previous = 'check_out' and p_cleaner_id is not null then
+    perform public.assign_room_clean_task(
+      current_date, p_cleaner_id, v_branch_id, p_room_id,
+      localtime::time, (localtime + interval '3 hours')::time
+    );
+  end if;
+
   execute format(
     'insert into %I.room_status_resets (room_id, from_status, to_status, reason, reset_by)
      values ($1, $2, $3, $4, $5)',
@@ -2978,13 +3049,14 @@ begin
     'from_status', v_current,
     'status', v_previous,
     'reason', v_reason,
-    'deleted_booking_id', v_deleted_booking_id
+    'deleted_booking_id', v_deleted_booking_id,
+    'cleaner_id', case when v_previous = 'check_out' then p_cleaner_id else null end
   );
 end;
 $$;
 
-revoke all on function public.reset_room_to_previous_status(text, text) from public, anon, authenticated;
-grant execute on function public.reset_room_to_previous_status(text, text) to authenticated;
+revoke all on function public.reset_room_to_previous_status(text, text, uuid) from public, anon, authenticated;
+grant execute on function public.reset_room_to_previous_status(text, text, uuid) to authenticated;
 notify pgrst, 'reload schema';
 
 -- 13. Require GPS for staff attendance
@@ -3025,4 +3097,142 @@ begin
   end loop;
 end $do$;
 
+notify pgrst, 'reload schema';
+
+-- 15. Master existing/future organization feature provisioning
+-- Master tenant feature installer. Safe for existing and future organizations.
+create or replace function public.apply_current_org_features_to_schema(p_schema text)
+returns void
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $$
+begin
+  if not exists (select 1 from public.organizations where schema_name = p_schema) then
+    raise exception 'Unknown organization schema: %', p_schema;
+  end if;
+
+  execute format($ddl$
+    create table if not exists %1$I.room_exchanges (
+      id bigint generated always as identity primary key,
+      check_in_id uuid not null references %1$I.check_ins(id) on delete cascade,
+      from_room_id text not null references %1$I.rooms(room_id),
+      to_room_id text not null references %1$I.rooms(room_id),
+      branch_id text not null references %1$I.branches(branch_id),
+      reason text not null check (reason in ('guest_dislikes','noise','ac_issue','maintenance','upgrade','downgrade','other')),
+      note text,
+      rate_difference numeric(12,2) default 0,
+      exchanged_by uuid not null references public.profiles(id),
+      exchanged_at timestamptz not null default now(),
+      clean_status text not null default 'pending' check (clean_status in ('pending','ready','cleaning')),
+      resolved_by uuid references public.profiles(id) on delete set null,
+      resolved_at timestamptz
+    );
+    alter table %1$I.room_exchanges add column if not exists clean_status text;
+    alter table %1$I.room_exchanges add column if not exists resolved_by uuid references public.profiles(id) on delete set null;
+    alter table %1$I.room_exchanges add column if not exists resolved_at timestamptz;
+    update %1$I.room_exchanges set clean_status = 'ready' where clean_status is null;
+    alter table %1$I.room_exchanges alter column clean_status set default 'pending';
+    alter table %1$I.room_exchanges alter column clean_status set not null;
+    create index if not exists room_exchanges_check_in_idx on %1$I.room_exchanges(check_in_id);
+    create index if not exists room_exchanges_from_room_idx on %1$I.room_exchanges(from_room_id);
+    create index if not exists room_exchanges_to_room_idx on %1$I.room_exchanges(to_room_id);
+    alter table %1$I.room_exchanges enable row level security;
+    drop policy if exists room_exchanges_read on %1$I.room_exchanges;
+    create policy room_exchanges_read on %1$I.room_exchanges for select to authenticated
+      using (public.is_org_staff(%1$L) or public.has_any_page_access(array['bookings','room-tasks']::text[]));
+    drop policy if exists room_exchanges_insert on %1$I.room_exchanges;
+    create policy room_exchanges_insert on %1$I.room_exchanges for insert with check (false);
+    grant select on %1$I.room_exchanges to authenticated;
+
+    create table if not exists %1$I.room_status_resets (
+      id bigint generated always as identity primary key,
+      room_id text not null references %1$I.rooms(room_id),
+      from_status public.room_status not null,
+      to_status public.room_status not null,
+      reason text not null check (length(btrim(reason)) between 5 and 500),
+      reset_by uuid references public.profiles(id) on delete set null,
+      reset_at timestamptz not null default now()
+    );
+    alter table %1$I.room_status_resets enable row level security;
+    drop policy if exists room_status_resets_read on %1$I.room_status_resets;
+    create policy room_status_resets_read on %1$I.room_status_resets for select to authenticated
+      using (public.is_org_staff(%1$L) or public.has_page_access('room-tasks'));
+    grant select on %1$I.room_status_resets to authenticated;
+
+    create table if not exists %1$I.task_state_resets (
+      id bigint generated always as identity primary key,
+      daily_task_id bigint not null references %1$I.daily_tasks(id) on delete cascade,
+      from_state text not null check (from_state in ('in_progress','completed')),
+      to_state text not null check (to_state in ('not_started','in_progress')),
+      reason text not null check (length(btrim(reason)) between 5 and 500),
+      reset_by uuid references public.profiles(id) on delete set null,
+      reset_at timestamptz not null default now()
+    );
+    alter table %1$I.task_state_resets enable row level security;
+    drop policy if exists task_state_resets_read on %1$I.task_state_resets;
+    create policy task_state_resets_read on %1$I.task_state_resets for select to authenticated
+      using (reset_by = auth.uid() or public.is_org_staff(%1$L));
+    grant select on %1$I.task_state_resets to authenticated;
+
+    create or replace function %1$I.require_attendance_location()
+    returns trigger language plpgsql security definer set search_path = pg_catalog, public
+    as $trigger$
+    begin
+      if tg_op = 'INSERT' and (new.check_in_lat is null or new.check_in_lng is null) then
+        raise exception 'Enable location services before checking in.' using errcode = '22023';
+      end if;
+      if tg_op = 'UPDATE' and new.check_out_at is not null and old.check_out_at is null
+         and (new.check_out_lat is null or new.check_out_lng is null) then
+        raise exception 'Enable location services before checking out.' using errcode = '22023';
+      end if;
+      return new;
+    end;
+    $trigger$;
+    drop trigger if exists trg_require_attendance_location on %1$I.staff_attendance;
+    create trigger trg_require_attendance_location before insert or update on %1$I.staff_attendance
+      for each row execute function %1$I.require_attendance_location();
+  $ddl$, p_schema);
+end;
+$$;
+
+-- Bring every existing organization up to the current feature level without changing its data.
+do $do$
+declare s text;
+begin
+  for s in select schema_name from public.organizations where schema_name is not null
+  loop
+    perform public.apply_current_org_features_to_schema(s);
+  end loop;
+end $do$;
+
+-- Extend the existing provisioning wrapper so future organizations receive everything automatically.
+create or replace function public.provision_organization(p_name text, p_slug text)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_org_id uuid;
+  v_tenant_schema text;
+begin
+  v_org_id := public.provision_organization_before_custom_roles(p_name, p_slug);
+  select schema_name into v_tenant_schema from public.organizations where id = v_org_id;
+  if v_tenant_schema is not null then
+    if to_regprocedure('public.apply_page_access_policies_to_schema(text)') is not null then
+      perform public.apply_page_access_policies_to_schema(v_tenant_schema);
+    end if;
+    perform public.apply_custom_roles_to_schema(v_tenant_schema);
+    perform public.apply_current_org_features_to_schema(v_tenant_schema);
+    perform public.refresh_exposed_schemas();
+  end if;
+  return v_org_id;
+end;
+$$;
+
+revoke all on function public.apply_current_org_features_to_schema(text) from public, anon, authenticated;
+grant execute on function public.apply_current_org_features_to_schema(text) to service_role;
+revoke all on function public.provision_organization(text,text) from public, anon, authenticated;
+grant execute on function public.provision_organization(text,text) to service_role;
 notify pgrst, 'reload schema';

@@ -36,6 +36,14 @@ function roomKey(branchId, roomId) {
   return JSON.stringify([branchId, roomId])
 }
 
+const PREVIOUS_ROOM_STATUS = {
+  ready: 'clean_finished',
+  clean_finished: 'clean_start',
+  clean_start: 'check_out',
+  check_out: 'check_in',
+  check_in: 'ready',
+}
+
 function getStatusBadgeStyle(status) {
   const styles = {
     pending: {
@@ -81,6 +89,7 @@ export default function RoomStatusPage() {
   const [assignError, setAssignError] = useState('')
   const [resetRoom, setResetRoom] = useState(null)
   const [resetReason, setResetReason] = useState('')
+  const [resetCleanerId, setResetCleanerId] = useState('')
   const [resetPreviousStatus, setResetPreviousStatus] = useState(null)
   const [resetLoading, setResetLoading] = useState(false)
   const [resetError, setResetError] = useState('')
@@ -145,7 +154,7 @@ export default function RoomStatusPage() {
       return
     }
     setRoomTaskError('')
-    const [branchResult, roomResult, memberResult, assignmentResult, exchangeResult] = await Promise.all([
+    const [branchResult, roomResult, memberResult, assignmentResult, taskRunResult, exchangeResult] = await Promise.all([
       orgDb.from('branches').select('branch_id').order('branch_id'),
       orgDb
         .from('rooms')
@@ -159,6 +168,11 @@ export default function RoomStatusPage() {
         // until the room itself returns to Ready.
         .order('id', { ascending: false })
         .limit(300),
+      orgDb
+        .from('task_runs')
+        .select('daily_task_id, cleaner_id, branch_id, room_id, started_at, state')
+        .order('started_at', { ascending: false })
+        .limit(500),
       orgDb
         .from('room_exchanges')
         .select('id, from_room_id, to_room_id, branch_id, clean_status, exchanged_at')
@@ -200,14 +214,11 @@ export default function RoomStatusPage() {
 
       const assignments = assignmentResult.data || []
       const assignmentById = new Map(assignments.map((item) => [item.id, item]))
-      const assignmentIds = assignments.map((item) => item.id)
-      let taskResult = assignmentIds.length
-        ? await orgDb
-            .from('daily_tasks')
-            .select('id, assignment_id, task_name, branch_id, room_id, daily_task_field_values(field_name, field_value)')
-            .in('assignment_id', assignmentIds)
-            .order('id', { ascending: false })
-        : { data: [], error: null }
+      let taskResult = await orgDb
+        .from('daily_tasks')
+        .select('id, assignment_id, task_name, branch_id, room_id, daily_task_field_values(field_name, field_value)')
+        .order('id', { ascending: false })
+        .limit(1000)
       if (
         taskResult.error &&
         String(taskResult.error.message || '').toLowerCase().includes('daily_task_field_values')
@@ -215,8 +226,8 @@ export default function RoomStatusPage() {
         taskResult = await orgDb
           .from('daily_tasks')
           .select('id, assignment_id, task_name, branch_id, room_id')
-          .in('assignment_id', assignmentIds)
           .order('id', { ascending: false })
+          .limit(1000)
       }
 
       if (taskResult.error) {
@@ -225,6 +236,31 @@ export default function RoomStatusPage() {
       } else {
         const memberNameById = new Map(members.map((member) => [member.id, member.full_name]))
         const workersByRoom = {}
+        const roomByKey = new Map((roomResult.data || []).map((room) => [
+          roomKey(room.branch_id, room.room_id),
+          room,
+        ]))
+        const runByTaskId = new Map(
+          (taskRunResult.data || []).map((run) => [run.daily_task_id, run]),
+        )
+
+        // Once cleaning starts, task_runs is the authoritative record of who
+        // started it. Resolve these first so an old/moved assignment cannot
+        // make an active room appear to have no worker.
+        if (!taskRunResult.error) {
+          for (const run of taskRunResult.data || []) {
+            if (!run.branch_id || !run.room_id) continue
+            const key = roomKey(run.branch_id, run.room_id)
+            const room = roomByKey.get(key)
+            if (!['clean_start', 'clean_finished'].includes(room?.current_status)) continue
+            if (workersByRoom[key]) continue
+            workersByRoom[key] = {
+              cleanerId: run.cleaner_id,
+              cleanerName: memberNameById.get(run.cleaner_id) || 'Assigned cleaner',
+            }
+          }
+        }
+
         for (const task of taskResult.data || []) {
           const normalizedTaskName = String(task.task_name || '').trim().toLowerCase()
           const taskFields = task.daily_task_field_values || []
@@ -240,11 +276,13 @@ export default function RoomStatusPage() {
           ) {
             continue
           }
+          const run = runByTaskId.get(task.id)
           const assignment = assignmentById.get(task.assignment_id)
-          if (!assignment) continue
+          const cleanerId = run?.cleaner_id || assignment?.cleaner_id
+          if (!cleanerId) continue
           workersByRoom[roomKey(branchId, roomId)] = {
-            cleanerId: assignment.cleaner_id,
-            cleanerName: memberNameById.get(assignment.cleaner_id) || 'Assigned cleaner',
+            cleanerId,
+            cleanerName: memberNameById.get(cleanerId) || 'Assigned cleaner',
           }
         }
         setRoomCleaningWorkers(workersByRoom)
@@ -750,23 +788,9 @@ export default function RoomStatusPage() {
   async function openResetRoom(room) {
     setResetRoom(room)
     setResetReason('')
+    setResetCleanerId('')
     setResetError('')
-    setResetPreviousStatus(null)
-    try {
-      const orgDb = await db()
-      const { data, error: historyError } = await orgDb
-        .from('room_status_history')
-        .select('status')
-        .eq('room_id', room.room_id)
-        .order('status_time', { ascending: false })
-        .order('id', { ascending: false })
-        .limit(10)
-      if (historyError) throw historyError
-      const previous = (data || []).find((entry) => entry.status !== room.current_status)
-      setResetPreviousStatus(previous?.status || null)
-    } catch (historyError) {
-      setResetError(friendlyError(historyError))
-    }
+    setResetPreviousStatus(PREVIOUS_ROOM_STATUS[room.current_status] || null)
   }
 
   async function confirmRoomReset(event) {
@@ -782,6 +806,7 @@ export default function RoomStatusPage() {
       const { data, error: rpcError } = await supabase.rpc('reset_room_to_previous_status', {
         p_room_id: resetRoom.room_id,
         p_reason: resetReason.trim(),
+        p_cleaner_id: resetPreviousStatus === 'check_out' ? (resetCleanerId || null) : null,
       })
       if (rpcError) throw rpcError
       if (!data?.success) throw new Error(data?.error || 'Could not reset room status.')
@@ -857,7 +882,7 @@ export default function RoomStatusPage() {
       render: (room) => (
         <div className="room-name-with-reset">
           <strong>{room.room_id}</strong>
-          {canManageStatus && (
+          {canManageStatus && room.current_status && (
             <button type="button" className="room-reset-button" onClick={() => openResetRoom(room)}>
               Reset
             </button>
@@ -888,16 +913,6 @@ export default function RoomStatusPage() {
           return <span className="field-hint">Available after checkout</span>
         }
         if (room.current_status === 'clean_start' || room.current_status === 'clean_finished') {
-          if (!worker && room.current_status === 'clean_start' && canManageStatus) {
-            return (
-              <div className="room-clean-assignment">
-                <span className="field-hint">Staff assignment not found</span>
-                <button type="button" className="secondary-button" onClick={() => openAssignStaff(room)}>
-                  Assign staff
-                </button>
-              </div>
-            )
-          }
           return worker
             ? <span>{worker.cleanerName}</span>
             : <span className="field-hint">Staff assignment not found</span>
@@ -906,15 +921,15 @@ export default function RoomStatusPage() {
           return <span className="field-hint">Not assigned</span>
         }
         if (!canManageStatus) return worker?.cleanerName || 'Not assigned'
+        if (worker) return <span>{worker.cleanerName}</span>
         return (
           <div className="room-clean-assignment">
-            {worker ? <span>{worker.cleanerName}</span> : null}
             <button
               type="button"
               className="secondary-button"
               onClick={() => openAssignStaff(room)}
             >
-              {worker ? 'Change staff' : 'Assign staff'}
+              Assign staff
             </button>
           </div>
         )
@@ -1869,6 +1884,24 @@ export default function RoomStatusPage() {
                 <p className="form-error room-reset-destructive-warning" role="alert">
                   This will permanently remove the active booking and its guest details for Room {resetRoom.room_id}.
                 </p>
+              )}
+              {resetPreviousStatus === 'check_out' && (
+                <label>
+                  <span className="field-label">Cleaning staff</span>
+                  <select
+                    value={resetCleanerId}
+                    onChange={(event) => setResetCleanerId(event.target.value)}
+                    disabled={resetLoading}
+                  >
+                    <option value="">
+                      None (not assigned)
+                    </option>
+                    {cleaners.map((cleaner) => (
+                      <option key={cleaner.id} value={cleaner.id}>{cleaner.full_name}</option>
+                    ))}
+                  </select>
+                  <span className="field-hint">Choose None to return the room to checkout without assigning staff. Any previous room-clean task will be removed.</span>
+                </label>
               )}
               <label>
                 <span className="field-label">Reason for reset <span className="required-mark">*</span></span>

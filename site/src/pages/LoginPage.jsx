@@ -179,17 +179,6 @@ export default function LoginPage() {
     setSubmitting(false)
   }
 
-  async function forgotPassword() {
-    setError('')
-    if (!organizationId.trim() || !email.trim()) {
-      setError('Enter your Organization ID and email.')
-      return
-    }
-    navigate('/forgot-password', {
-      state: { organizationId: organizationId.trim(), email: email.trim() },
-    })
-  }
-
   return (
     <main className="login-page">
       <section className="login-card" aria-labelledby="login-title">
@@ -266,7 +255,7 @@ export default function LoginPage() {
             {submitting ? 'Signing in...' : 'Sign in'}
           </button>
           {FORGOT_PASSWORD_ENABLED && (
-            <button type="button" className="text-button" onClick={forgotPassword}>Forgot password?</button>
+            <p className="field-hint">Forgot your password? Contact your organization administrator.</p>
           )}
           <p className="signup-row">
             {SIGNUP_ENABLED ? (

@@ -668,7 +668,7 @@ export default function UsersPage() {
                   Generate
                 </button>
               </div>
-              <p className="upload-help">The user will be required to set a new password on their first login.</p>
+              <p className="upload-help">This password is ready to use immediately. No email verification or first-login password change is required.</p>
               <label htmlFor="user-role">Role</label>
               <select
                 id="user-role"
@@ -756,7 +756,7 @@ export default function UsersPage() {
                   Temporary password: <strong>{resetResultPassword}</strong>
                 </div>
                 <p className="upload-help">
-                  Copy this password now and share it securely. It will not be shown again, and the user will be forced to set a new password on next login.
+                  Copy this password now and share it securely. It will not be shown again.
                 </p>
                 <div className="modal-actions">
                   <button type="button" className="secondary-button" onClick={() => void copyPassword(resetResultPassword)}>
@@ -770,7 +770,7 @@ export default function UsersPage() {
             ) : (
               <form className="status-form" onSubmit={submitResetPassword} noValidate>
                 <p className="confirm-body">
-                  The current password for <strong>{resetTarget.email || resetTarget.full_name}</strong> will stop working immediately, and they will be required to choose a new password on next login.
+                  The current password for <strong>{resetTarget.email || resetTarget.full_name}</strong> will stop working immediately. Share the new password securely with the user.
                 </p>
                 <div className="password-generate-row">
                   <div className="password-generate-input">

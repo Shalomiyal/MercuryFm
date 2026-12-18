@@ -54,7 +54,7 @@ export default function App() {
             path="/verify-email"
             element={EMAIL_CODE_VERIFICATION_ENABLED ? <VerifyEmailPage /> : <Navigate to="/login" replace />}
           />
-          <Route element={<ProtectedRoute />}>
+          <Route element={<ProtectedRoute role="platform_admin" />}>
             <Route path="/change-password" element={<ChangePasswordPage />} />
           </Route>
           <Route element={<ProtectedRoute role="platform_admin" />}>

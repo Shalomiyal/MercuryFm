@@ -189,7 +189,9 @@ export default async function handler(request, response) {
 
     const { error: profileFlagError } = await serverClient
       .from('profiles')
-      .update({ must_change_password: true })
+      .update({
+        must_change_password: roleIsTenant(targetProfile.role) ? null : false,
+      })
       .eq('id', userId)
     if (profileFlagError) {
       console.warn('manage-user profile must_change_password update failed:', profileFlagError.message)
@@ -199,7 +201,7 @@ export default async function handler(request, response) {
       await serverClient.rpc('set_tenant_user_must_change_password', {
         p_org_id: targetOrgId,
         p_user_id: userId,
-        p_must_change_password: true,
+        p_must_change_password: false,
       }).catch((error) => {
         console.warn('manage-user tenant password flag update failed:', error?.message || error)
       })
@@ -212,7 +214,7 @@ export default async function handler(request, response) {
       targetUserId: userId,
     })
     return json(response, 200, {
-      message: 'Password reset. Share the temporary password securely; the user must change it on next login.',
+      message: 'Password reset. Share the new password securely with the user.',
       tempPassword,
     })
   }

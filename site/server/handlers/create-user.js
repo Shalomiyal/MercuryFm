@@ -1,9 +1,8 @@
 import { getAdminClient, verifyUser } from '../lib/serverSupabase.js'
 import { generateTemporaryPassword } from '../lib/passwords.js'
-import { issueCode, isValidEmail, normalizeEmail } from '../lib/emailVerification.js'
+import { isValidEmail, normalizeEmail } from '../lib/emailVerification.js'
 import { writeAuditLog } from '../lib/audit.js'
 import { requirePageAccess } from '../lib/pageAccess.js'
-import { isEmailCodeVerificationEnabled } from '../lib/featureFlags.js'
 
 function json(response, status, body) {
   response.setHeader('Content-Type', 'application/json')
@@ -130,17 +129,17 @@ export default async function handler(request, response) {
     return json(response, 400, { error: message })
   }
 
-  const verificationEnabled = isEmailCodeVerificationEnabled()
   const { error: profileError } = await serverClient
     .from('profiles')
     .insert({
       id: authUserId,
       role: effectiveRole,
       org_id: callerProfile.org_id,
-      email_verified: !verificationEnabled,
+      email_verified: true,
       full_name: null,
       nic: null,
-      must_change_password: true,
+      // Tenant admin/cleaner details, including this flag, live in members.
+      must_change_password: null,
     })
   if (profileError) return rollback('User profile creation failed')
 
@@ -151,7 +150,7 @@ export default async function handler(request, response) {
     p_nic: normalizedNic,
     p_phone: String(phone || '').trim() || null,
     p_role: effectiveRole,
-    p_must_change_password: true,
+    p_must_change_password: false,
   })
   if (tenantUserError) return rollback('Organization user creation failed')
 
@@ -164,20 +163,6 @@ export default async function handler(request, response) {
     if (roleAssignError) return rollback('Organization role assignment failed')
   }
 
-  let verificationDelivered = false
-  if (verificationEnabled) {
-    try {
-      const codeResult = await issueCode({
-        email: normalizedEmail,
-        fullName: String(fullName).trim(),
-        userId: authUserId,
-      })
-      verificationDelivered = Boolean(codeResult.delivered)
-    } catch (error) {
-      console.warn('create-user verification email failed:', error?.message || error)
-    }
-  }
-
   await writeAuditLog({
     actorId: callerId,
     action: 'user_created',
@@ -186,5 +171,5 @@ export default async function handler(request, response) {
     metadata: { role: effectiveRole, roleId: selectedRoleId },
   })
 
-  return json(response, 201, { id: authUserId, tempPassword, verificationDelivered })
+  return json(response, 201, { id: authUserId, tempPassword })
 }

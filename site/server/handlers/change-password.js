@@ -24,7 +24,22 @@ export default async function handler(request, response) {
   })
   if (authError) return json(response, authError.status, { error: authError.message })
 
-  const { error: updateError } = await adminClient().auth.admin.updateUserById(userId, {
+  const admin = adminClient()
+  const { data: profile, error: profileError } = await admin
+    .from('profiles')
+    .select('role, org_id')
+    .eq('id', userId)
+    .maybeSingle()
+  if (profileError || !profile) {
+    return json(response, 403, { error: 'Account access could not be verified' })
+  }
+  if (profile.org_id || profile.role !== 'platform_admin') {
+    return json(response, 403, {
+      error: 'Organization staff passwords can only be reset by an administrator',
+    })
+  }
+
+  const { error: updateError } = await admin.auth.admin.updateUserById(userId, {
     password: newPassword,
   })
   if (updateError) {

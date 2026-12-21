@@ -7,6 +7,8 @@ const GPS_OPTIONS = {
   maximumAge: 0,
 }
 
+const SHIFT_RESTART_DELAY_MS = 30 * 60 * 1000
+
 export function formatTime(dateString) {
   if (!dateString) return ''
   return new Date(dateString).toLocaleTimeString('en-US', {
@@ -147,6 +149,29 @@ export function useShift({ enabled = true, onShiftChange } = {}) {
   useEffect(() => {
     fetchStatus()
   }, [fetchStatus])
+
+  useEffect(() => {
+    if (state.status !== 'checked_out' || !state.record?.check_out_at) return undefined
+
+    const checkedOutAt = new Date(state.record.check_out_at).getTime()
+    if (!Number.isFinite(checkedOutAt)) return undefined
+
+    const makeCheckInAvailable = () => {
+      setState((current) => {
+        if (current.status !== 'checked_out') return current
+        return { status: 'not_checked_in', record: null, loading: false, error: null }
+      })
+    }
+    const remaining = checkedOutAt + SHIFT_RESTART_DELAY_MS - Date.now()
+
+    if (remaining <= 0) {
+      makeCheckInAvailable()
+      return undefined
+    }
+
+    const timer = window.setTimeout(makeCheckInAvailable, remaining)
+    return () => window.clearTimeout(timer)
+  }, [state.status, state.record?.check_out_at])
 
   return { state, checkIn, checkOut, refresh: fetchStatus }
 }

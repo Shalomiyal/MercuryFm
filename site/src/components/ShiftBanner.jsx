@@ -138,9 +138,9 @@ export default function ShiftBanner({
         <button
           type="button"
           className="primary-button shift-banner-action"
-          onClick={refresh}
+          disabled
         >
-          Start New Shift
+          Check In available after 30 minutes
         </button>
       </div>
     )

@@ -4,7 +4,6 @@ import { useToast } from '../components/ui/ToastProvider'
 
 const GPS_OPTIONS = {
   enableHighAccuracy: true,
-  timeout: 10000,
   maximumAge: 0,
 }
 
@@ -98,6 +97,19 @@ export function useShift({ enabled = true, onShiftChange } = {}) {
         p_note: null,
       })
       if (error) throw error
+      if (!data?.success && data?.existingRecord) {
+        const existing = data.existingRecord
+        const rec = {
+          id: existing.id,
+          work_date: existing.workDate,
+          check_in_at: existing.checkInAt,
+          check_out_at: null,
+        }
+        setState({ status: 'checked_in', record: rec, loading: false, error: null })
+        toast('You are already checked in. Check out when your shift is complete.', { tone: 'success' })
+        if (onShiftChange) onShiftChange('checked_in')
+        return
+      }
       if (!data?.success) throw new Error(data?.error || 'Check-in failed')
       const rec = data.record || {}
       toast(`Checked in at ${formatTime(rec.check_in_at)}`, { tone: 'success' })

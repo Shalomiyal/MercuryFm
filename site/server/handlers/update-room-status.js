@@ -1,3 +1,4 @@
+import { matchesCheckout } from '../../src/lib/checkout.js'
 import { getAdminClient } from '../lib/serverSupabase.js'
 import { verifyTenantCaller, json, poolForDb, pgIdent } from './media/_tenant.js'
 import { writeAuditLog } from '../lib/audit.js'
@@ -52,7 +53,7 @@ export default async function handler(request, response) {
     const tenantDb = serverClient.schema(rawSchema)
     const { data: room, error: roomError } = await tenantDb
       .from('rooms')
-      .select('room_id, current_status')
+      .select('room_id, current_status, status_time, branch_id')
       .eq('room_id', roomId)
       .maybeSingle()
     if (roomError || !room) {
@@ -77,7 +78,8 @@ export default async function handler(request, response) {
     if (assignmentIds.length) {
       const { data: tasks, error: taskError } = await tenantDb
         .from('daily_tasks')
-        .select('id, task_name')
+        .select('id, task_name, daily_task_field_values(field_name, field_value)')
+        .eq('branch_id', room.branch_id)
         .in('assignment_id', assignmentIds)
         .eq('room_id', roomId)
         .order('id', { ascending: false })
@@ -87,7 +89,7 @@ export default async function handler(request, response) {
       }
       matchingTask = (tasks || []).find((task) => {
         const name = String(task.task_name || '').toLowerCase()
-        return name.includes('room') && name.includes('clean')
+        return matchesCheckout(task, room) && name.includes('room') && name.includes('clean')
       })
     }
 

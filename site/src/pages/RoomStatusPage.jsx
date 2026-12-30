@@ -1,3 +1,4 @@
+import { matchesCheckout } from '../lib/checkout.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from '../contexts/AuthContext'
 import { useDataRefresh } from '../contexts/DataRefreshContext'
@@ -277,6 +278,8 @@ export default function RoomStatusPage() {
             continue
           }
           const run = runByTaskId.get(task.id)
+          const room = roomByKey.get(roomKey(branchId, roomId))
+          if (room?.current_status === 'check_out' && (run || !matchesCheckout(task, room))) continue
           const assignment = assignmentById.get(task.assignment_id)
           const cleanerId = run?.cleaner_id || assignment?.cleaner_id
           if (!cleanerId) continue
@@ -723,6 +726,7 @@ export default function RoomStatusPage() {
         tone: 'success',
       })
       closeActionModal()
+      if (actionType === 'check_out') openAssignStaff({ ...actionRoom, current_status: 'check_out' })
       await loadRooms()
     } catch (err) {
       setFormError(friendlyError(err))

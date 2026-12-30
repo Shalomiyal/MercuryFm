@@ -170,7 +170,7 @@ export default function TaskTrackingPage() {
           branch: task.branch_id || branchField?.field_value || '',
           room: task.room_id || roomField?.field_value || '',
           fields: fields.filter(
-            (field) => field.field_name !== '__branch__' && field.field_name !== '__room__',
+            (field) => field.field_name !== '__branch__' && field.field_name !== '__room__' && field.field_name !== '__checkout__',
           ),
         }
       })

@@ -219,7 +219,7 @@ export default function DailyTasksPage() {
             room,
             isCompleted,
             isOverdue: !isCompleted && isTaskOverdue(task, assignment.work_date),
-            fields: allFields.filter((f) => f.field_name !== '__branch__' && f.field_name !== '__room__'),
+            fields: allFields.filter((f) => f.field_name !== '__branch__' && f.field_name !== '__room__' && f.field_name !== '__checkout__'),
           }
         }),
       ),

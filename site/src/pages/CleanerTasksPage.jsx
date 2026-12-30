@@ -1,3 +1,4 @@
+import { matchesCheckout } from '../lib/checkout.js'
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import {
@@ -198,7 +199,7 @@ export default function CleanerTasksPage() {
     }
     const [branchResult, roomResult] = await Promise.all([
       orgDb.from('branches').select('branch_id').order('branch_id'),
-      orgDb.from('rooms').select('room_id, branch_id, current_status').order('branch_id').order('room_id'),
+      orgDb.from('rooms').select('room_id, branch_id, current_status, status_time').order('branch_id').order('room_id'),
     ])
     if (!branchResult.error) setBranches(branchResult.data || [])
     if (!roomResult.error) setRooms(roomResult.data || [])
@@ -235,7 +236,7 @@ export default function CleanerTasksPage() {
             assignmentId: assignment.id,
             workDate: assignment.work_date,
             fields: allFields.filter(
-              (f) => f.field_name !== '__branch__' && f.field_name !== '__room__',
+              (f) => f.field_name !== '__branch__' && f.field_name !== '__room__' && f.field_name !== '__checkout__',
             ),
           }
         }),
@@ -245,6 +246,11 @@ export default function CleanerTasksPage() {
           // Keep unfinished night-shift work in My Tasks across midnight. It
           // expires to History only after three calendar days.
           .filter((task) => taskState(task) !== 'completed' && task.workDate > dateDaysAgo(3))
+          .filter((task) => {
+            if (taskState(task) !== 'not_started' || !isRoomCleaningTask(task)) return true
+            const room = resolveTaskRoom(task, roomResult.data)
+            return room?.current_status !== 'check_out' || matchesCheckout(task, room)
+          })
           .sort((left, right) =>
             String(left.workDate || '').localeCompare(String(right.workDate || '')) ||
             String(left.start_by || '99:99').localeCompare(String(right.start_by || '99:99')) ||
@@ -523,7 +529,7 @@ export default function CleanerTasksPage() {
             const assignedRoom = resolveTaskRoom(task, rooms)
             const effectiveRoomId = task.room_id || assignedRoom?.room_id || ''
             const roomStatus = assignedRoom?.current_status
-            const isRoomCheckedOut = roomStatus === 'check_out'
+            const isRoomCheckedOut = roomStatus === 'check_out' && matchesCheckout(task, assignedRoom)
             const isLocked = state === 'not_started' && isRoomCleaningTask(task) && Boolean(effectiveRoomId) && !isRoomCheckedOut
 
             return (

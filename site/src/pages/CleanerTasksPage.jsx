@@ -1,4 +1,4 @@
-import { matchesCheckout } from '../lib/checkout.js'
+import { matchesCheckout, visibleStaffTask, loadAssignmentPages, staffTaskRun as taskRunOf, staffTaskLocation } from '../lib/checkout.js'
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import {
@@ -83,11 +83,6 @@ function isTaskOverdue(task, now = new Date()) {
   return false
 }
 
-function taskRunOf(task) {
-  if (!task?.task_runs) return undefined
-  return Array.isArray(task.task_runs) ? task.task_runs[0] : task.task_runs
-}
-
 function taskState(task) {
   const run = taskRunOf(task)
   if (!run) return 'not_started'
@@ -101,7 +96,7 @@ function resolveTaskRoom(task, roomsList) {
       roomsList.find(
         (r) => r.room_id === task.room_id && (!task.branch_id || r.branch_id === task.branch_id),
       ) ||
-      roomsList.find((r) => r.room_id === task.room_id) ||
+
       null
     )
   }
@@ -204,17 +199,16 @@ export default function CleanerTasksPage() {
     if (!branchResult.error) setBranches(branchResult.data || [])
     if (!roomResult.error) setRooms(roomResult.data || [])
 
-    let result = await orgDb
-      .from('daily_assignments')
-      .select('id, work_date, daily_tasks(id, task_name, start_by, finish_by, branch_id, room_id, daily_task_field_values(id, field_name, field_value, sort_order), task_runs(id, run_date, cleaner_id, branch_id, room_id, started_at, start_photo_id, finished_at, finish_video_id, state, start_photo:media!start_photo_id(storage_path, thumb_path), finish_video:media!finish_video_id(storage_path, thumb_path))))')
-      .eq('cleaner_id', cleanerId)
-      .order('work_date', { ascending: true })
-    if (result.error && isSchemaError(result.error)) {
-      result = await orgDb
-        .from('daily_assignments')
-        .select('id, work_date, daily_tasks(id, task_name, finish_by, task_runs(id, run_date, cleaner_id, started_at, start_photo_id, finished_at, finish_video_id, state))')
+    const loadAssignments = (columns) => loadAssignmentPages((from, to) =>
+      orgDb.from('daily_assignments')
+        .select(columns)
         .eq('cleaner_id', cleanerId)
-        .order('work_date', { ascending: true })
+        .order('work_date', { ascending: false })
+        .order('id', { ascending: false })
+        .range(from, to))
+    let result = await loadAssignments('id, work_date, daily_tasks(id, task_name, start_by, finish_by, branch_id, room_id, daily_task_field_values(id, field_name, field_value, sort_order), task_runs(id, run_date, cleaner_id, branch_id, room_id, started_at, start_photo_id, finished_at, finish_video_id, state, start_photo:media!start_photo_id(storage_path, thumb_path), finish_video:media!finish_video_id(storage_path, thumb_path))))')
+    if (result.error && isSchemaError(result.error)) {
+      result = await loadAssignments('id, work_date, daily_tasks(id, task_name, finish_by, branch_id, room_id, task_runs(id, run_date, cleaner_id, started_at, start_photo_id, finished_at, finish_video_id, state))')
     }
     if (result.error) {
       setError(friendlyError(result.error))
@@ -225,14 +219,9 @@ export default function CleanerTasksPage() {
           const allFields = [...(task.daily_task_field_values || [])].sort(
             (left, right) => (left.sort_order || 0) - (right.sort_order || 0),
           )
-          // Extract reserved branch/room values from task_fields
-          const branchField = allFields.find((f) => f.field_name === '__branch__')
-          const roomField   = allFields.find((f) => f.field_name === '__room__')
           return {
             ...task,
-            // Use reserved field values if DB columns aren't set
-            branch_id: task.branch_id || branchField?.field_value || '',
-            room_id:   task.room_id   || roomField?.field_value   || '',
+            ...staffTaskLocation(task),
             assignmentId: assignment.id,
             workDate: assignment.work_date,
             fields: allFields.filter(
@@ -241,16 +230,11 @@ export default function CleanerTasksPage() {
           }
         }),
       )
+      const cutoff = dateDaysAgo(3)
       setTasks(
         allTasks
-          // Keep unfinished night-shift work in My Tasks across midnight. It
-          // expires to History only after three calendar days.
-          .filter((task) => taskState(task) !== 'completed' && task.workDate > dateDaysAgo(3))
-          .filter((task) => {
-            if (taskState(task) !== 'not_started' || !isRoomCleaningTask(task)) return true
-            const room = resolveTaskRoom(task, roomResult.data)
-            return room?.current_status !== 'check_out' || matchesCheckout(task, room)
-          })
+          .filter(task => visibleStaffTask(task, taskState(task),
+            task.room_id ? resolveTaskRoom(task, roomResult.data) : null, cutoff))
           .sort((left, right) =>
             String(left.workDate || '').localeCompare(String(right.workDate || '')) ||
             String(left.start_by || '99:99').localeCompare(String(right.start_by || '99:99')) ||
@@ -530,6 +514,7 @@ export default function CleanerTasksPage() {
             const effectiveRoomId = task.room_id || assignedRoom?.room_id || ''
             const roomStatus = assignedRoom?.current_status
             const isRoomCheckedOut = roomStatus === 'check_out' && matchesCheckout(task, assignedRoom)
+            const needsReview = roomStatus === 'check_out' || roomStatus === 'clean_start'
             const isLocked = state === 'not_started' && isRoomCleaningTask(task) && Boolean(effectiveRoomId) && !isRoomCheckedOut
 
             return (
@@ -588,7 +573,11 @@ export default function CleanerTasksPage() {
                   >
                     <span>🔒</span>
                     <span>
-                      Room {effectiveRoomId} is currently <strong>{statusLabel(roomStatus)}</strong>. Cleaning unlocks once the room is Checked Out.
+                      {roomStatus === 'clean_start'
+                        ? 'This room is marked as cleaning, but this task has not started. Ask an admin to check the assignment.'
+                        : roomStatus === 'check_out'
+                        ? 'This assignment is missing its checkout link. Ask an admin to confirm it before starting.'
+                        : <>Room {effectiveRoomId} is currently <strong>{statusLabel(roomStatus)}</strong>. Cleaning unlocks after checkout and assignment.</>}
                     </span>
                   </div>
                 )}
@@ -650,9 +639,9 @@ export default function CleanerTasksPage() {
                         className="secondary-button task-action"
                         disabled
                         style={{ opacity: 0.55, cursor: 'not-allowed' }}
-                        title={`Room ${effectiveRoomId} is currently "${statusLabel(roomStatus)}". It must be Checked Out before cleaning can start.`}
+                        title={needsReview ? 'Check with an admin' : 'Waiting for checkout'}
                       >
-                        🔒 Locked ({statusLabel(roomStatus)})
+                        {needsReview ? 'Needs admin confirmation' : 'Waiting for checkout'}
                       </button>
                     ) : (
                       <button type="button" className="primary-button task-action" onClick={() => openAction(task, 'start')}>

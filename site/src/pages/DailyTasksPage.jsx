@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { db } from '../lib/db'
 import { supabase } from '../lib/supabase'
@@ -6,7 +6,7 @@ import { useDataRefresh } from '../contexts/DataRefreshContext'
 import { useConfirm } from '../components/ui/ConfirmProvider'
 import DataTable from '../components/ui/DataTable'
 import DateInput from '../components/ui/DateInput'
-import PageHeader from '../components/ui/PageHeader'
+import './DailyTasksPage.css'
 import StatusBadge from '../components/ui/StatusBadge'
 import TaskDetailsDrawer from '../components/ui/TaskDetailsDrawer'
 import TimeField from '../components/ui/TimeField'
@@ -116,39 +116,88 @@ export default function DailyTasksPage() {
   const [formError, setFormError] = useState('')
   const [schemaReady, setSchemaReady] = useState(true)
 
-  const visibleAssignments = useMemo(() => {
-    const term = assignmentSearch.trim().toLowerCase()
-    if (!term) return assignments
-    return assignments.filter((assignment) =>
-      String(cleanerById[assignment.cleaner_id] || '').toLowerCase().includes(term) ||
-      String(templateById[String(assignment.template_id)] || '').toLowerCase().includes(term),
-    )
-  }, [assignments, assignmentSearch])
+  const [creating, setCreating] = useState(false)
+  const [filter, setFilter] = useState('All')
+  const [opening, setOpening] = useState(false)
+  const request = useRef(0)
+  const lookup = useRef(0)
+  const term = assignmentSearch.trim().toLowerCase()
+  const rows = assignments.map((assignment) => {
+    const name = cleanerById[assignment.cleaner_id] || 'Cleaner'
+    const template = templateById[assignment.template_id] || 'Daily assignment'
+    const items = (assignment.daily_tasks || []).map((task) => {
+      const done = [task.task_runs].flat().some(run => run?.state === 'completed')
+      return { ...task, done, late: !done && isTaskOverdue(task, assignment.work_date) }
+    })
+    const remaining = items.filter(item => !item.done).length
+    const late = items.filter(item => item.late).length
+    const status = late ? 'Overdue' : remaining || !items.length ? 'Open' : 'Done'
+    return { assignment, name, template, items, remaining, late, status }
+  })
+  const matches = rows.filter(({ name, template, items }) =>
+    [name, template, ...items.flatMap(t => [t.task_name, t.branch_id, t.room_id])]
+      .join(' ').toLowerCase().includes(term))
+  const visibleAssignments = matches.filter(row => filter === 'All' || row.status === filter)
+  const dailyTasks = rows.flatMap(row => row.items)
+  const overview = visibleAssignments.flatMap(({ assignment, name, template, items }) =>
+    items.filter(t => [name, template, t.task_name, t.room_id, t.branch_id].join(' ').toLowerCase().includes(term))
+      .map(item => ({ assignment, name, item })))
+    .sort((a, b) => Number(a.item.done) - Number(b.item.done) || Number(b.item.late) - Number(a.item.late) ||
+      String(a.item.finish_by).localeCompare(String(b.item.finish_by)))
+
+  const layout = useRef(null)
+  function chooseAssignment(assignment) {
+    openTasks(assignment)
+    if (layout.current?.getBoundingClientRect().top < 0) {
+      layout.current.scrollIntoView({ block: 'start' })
+    }
+  }
+
+  function showList() {
+    request.current++
+    setOpening(false)
+    setSelectedAssignment(null)
+    setTasks([])
+  }
+
+  function changeDate(value) {
+    showList()
+    setWorkDate(value)
+    if (!creating || finishDate === workDate || finishDate < value) setFinishDate(value)
+  }
 
   async function loadLookups() {
+    const version = ++lookup.current
     setLoading(true)
     setError('')
     let orgDb
     try {
       orgDb = await db()
     } catch (tenantError) {
+      if (version !== lookup.current) return
       setError(tenantError.message)
       setLoading(false)
       return
     }
-    const [templateResult, cleanerResult, assignmentResult, branchResult, roomResult] = await Promise.all([
+    let [templateResult, cleanerResult, assignmentResult, branchResult, roomResult] = await Promise.all([
       orgDb.from('task_templates').select('id, name').order('name'),
       orgDb.from('members').select('id, full_name').eq('role', 'cleaner').eq('is_active', true).order('full_name'),
       workDate
         ? orgDb
             .from('daily_assignments')
-            .select('id, work_date, template_id, cleaner_id')
+            .select('id, work_date, template_id, cleaner_id, daily_tasks(task_name, branch_id, room_id, start_by, finish_by, task_runs(state))')
             .eq('work_date', workDate)
             .order('id')
         : Promise.resolve({ data: [], error: null }),
       orgDb.from('branches').select('branch_id').order('branch_id'),
       orgDb.from('rooms').select('room_id, branch_id').order('branch_id').order('room_id'),
     ])
+    if (assignmentResult.error && isSchemaError(assignmentResult.error)) {
+      assignmentResult = await orgDb.from('daily_assignments')
+        .select('id, work_date, template_id, cleaner_id, daily_tasks(task_name, finish_by)')
+        .eq('work_date', workDate).order('id')
+    }
+    if (version !== lookup.current) return
     const locationErrors = [branchResult.error, roomResult.error].filter(Boolean)
     setLocationLookupError(locationErrors.map((lookupError) => lookupError.message).join('; '))
     setBranches(branchResult.error ? [] : branchResult.data || [])
@@ -163,10 +212,7 @@ export default function DailyTasksPage() {
       setTemplates(templateResult.data || [])
       setCleaners(cleanerResult.data || [])
       setAssignments(assignmentResult.data || [])
-      setSelectedAssignment(null)
-      setTasks([])
-      setTemplateId(templateResult.data?.[0]?.id?.toString() || '')
-      setCleanerId(cleanerResult.data?.[0]?.id || '')
+      showList()
     }
     setLoading(false)
   }
@@ -176,9 +222,22 @@ export default function DailyTasksPage() {
   }, [workDate, revision])
 
   async function openTasks(assignment) {
+    const version = ++request.current
+    setCreating(false)
+    setOpening(true)
+    setTasks([])
     setSelectedAssignment(assignment)
     setError('')
-    const orgDb = await db()
+    let orgDb
+    try {
+      orgDb = await db()
+    } catch (err) {
+      if (version === request.current) {
+        setOpening(false)
+        setError(err.message)
+      }
+      return
+    }
     let result = await orgDb
       .from('daily_tasks')
       .select('id, task_name, start_by, finish_by, branch_id, room_id, daily_task_field_values(id, field_name, field_value, sort_order), task_runs(state)')
@@ -195,11 +254,15 @@ export default function DailyTasksPage() {
     } else {
       setSchemaReady(true)
     }
+    if (version !== request.current) return
+    setOpening(false)
     if (result.error) {
       setError(result.error.message)
       setTasks([])
       return
     }
+    setAssignments(previous => previous.map(row => row.id === assignment.id
+      ? { ...row, daily_tasks: result.data || [] } : row))
     setTasks(
       sortTasks(
         (result.data || []).map((task) => {
@@ -361,6 +424,8 @@ export default function DailyTasksPage() {
 
       setSaving(false)
       await loadLookups()
+      setAssignmentSearch('')
+      setFilter('All')
       // Open tasks for the first date in the range
       if (lastAssignment) {
         const firstAssignment = dates.length === 1
@@ -422,6 +487,7 @@ export default function DailyTasksPage() {
       .from('daily_task_field_values')
       .delete()
       .eq('daily_task_id', dailyTaskId)
+      .neq('field_name', '__checkout__')
     if (deleteError) return deleteError
     const rows = taskDraft.fields
       .filter((field) => field.field_name.trim())
@@ -579,13 +645,8 @@ export default function DailyTasksPage() {
   }
 
   return (
-    <section className="content-page">
-      <PageHeader
-        eyebrow="Operations"
-        title="Task Management & Templates"
-        subtitle="Assign reusable templates to staff by date, then inspect or fine-tune each day's tasks."
-      />
-
+    <section className={`content-page tasks-home ${selectedAssignment ? 'has-selection' : ''}`}>
+      <div className="tasks-nav">
       <div className="segmented-tabs" role="tablist" aria-label="Daily tasks views">
         <button
           type="button"
@@ -594,7 +655,7 @@ export default function DailyTasksPage() {
           className={`segmented-tab ${activeView === 'assign' ? 'active' : ''}`}
           onClick={() => setView('assign')}
         >
-          Assign tasks
+          Assignments
         </button>
         <button
           type="button"
@@ -605,6 +666,21 @@ export default function DailyTasksPage() {
         >
           Templates
         </button>
+      </div>
+
+      {activeView === 'assign' && (
+        <button className="primary-button" type="button" aria-expanded={creating}
+          onClick={() => {
+            showList()
+            setCreating(!creating)
+            setFormError('')
+            setFinishDate(workDate)
+            setCleanerId('')
+            setTemplateId('')
+          }}>
+          {creating ? 'Cancel' : '+ Assign tasks'}
+        </button>
+      )}
       </div>
 
       {activeView === 'templates' ? (
@@ -624,28 +700,22 @@ export default function DailyTasksPage() {
         </div>
       )}
 
-      <div className={`assignment-layout ${error ? 'is-muted' : ''}`}>
-        <aside className="assignment-panel">
-          <div className="panel-heading compact">
-            <div>
-              <p className="eyebrow">Step 1</p>
-              <h3>Assign a template</h3>
-            </div>
-          </div>
+      <div className="tasks-tools">
+        <label className="search-field">
+          <span className="sr-only">Search staff, templates, tasks, branches or rooms</span>
+          <input type="search" placeholder="Search staff, tasks, rooms..." value={assignmentSearch}
+            onChange={event => { showList(); setAssignmentSearch(event.target.value) }} />
+        </label>
+        <div className="tasks-date">
+          <label htmlFor="work-date">{creating ? 'Start date' : 'Date'}</label>
+          <DateInput id="work-date" value={workDate} onValidityChange={setWorkDateValid} onChange={changeDate} />
+          <button className="text-button" type="button" onClick={() => changeDate(today())}>Today</button>
+        </div>
+      </div>
+
+      {creating && <div className="assignment-panel tasks-create">
+          <h3>Assign a template</h3>
           <form className="assignment-form" onSubmit={assignTemplate} noValidate>
-            <div className="field-grid two">
-              <label>
-                <span className="field-label">Start date</span>
-                <DateInput
-                  id="work-date"
-                  value={workDate}
-                  onValidityChange={setWorkDateValid}
-                  onChange={(val) => {
-                    setWorkDate(val)
-                    if (finishDate < val) setFinishDate(val)
-                  }}
-                />
-              </label>
               <label>
                 <span className="field-label">Finish date</span>
                 <DateInput
@@ -656,7 +726,6 @@ export default function DailyTasksPage() {
                   onChange={setFinishDate}
                 />
               </label>
-            </div>
             <div className="field-block">
               <div className="field-label-row">
                 <label className="field-label" htmlFor="template-select">Template</label>
@@ -702,49 +771,50 @@ export default function DailyTasksPage() {
             </button>
           </form>
 
+      </div>}
+      <div ref={layout} className={`assignment-layout ${error ? 'is-muted' : ''}`}>
+        <aside className="assignment-panel">
+          <div className="tasks-summary" aria-live="polite">
+            <strong>Assignments</strong>
+            {!loading && <span>{dailyTasks.filter(t => t.done).length} of {dailyTasks.length} tasks done</span>}
+          </div>
+          <div className="tasks-filters" aria-label="Filter assignments" role="group">
+            {['All', 'Open', 'Overdue', 'Done'].map(label => (
+              <button key={label} type="button" aria-pressed={filter === label}
+                onClick={() => { showList(); setFilter(label) }}>
+                {label} {loading ? '...' : matches.filter(row => label === 'All' || row.status === label).length}
+              </button>
+            ))}
+          </div>
           <div className="assignment-list">
-            <div className="panel-heading compact">
-              <div>
-                <p className="eyebrow">Step 2</p>
-                <h3>Assignments</h3>
-              </div>
-              <span className="count-badge">{visibleAssignments.length}</span>
-            </div>
-            <label className="search-field">
-              <span className="sr-only">Search assignments</span>
-              <input
-                type="search"
-                placeholder="Search cleaner or template..."
-                value={assignmentSearch}
-                onChange={(event) => setAssignmentSearch(event.target.value)}
-              />
-            </label>
             {loading ? (
               <p className="muted">Loading assignments...</p>
             ) : assignments.length === 0 ? (
               <div className="empty-state compact"><p>No assignments for this date.</p></div>
             ) : visibleAssignments.length === 0 ? (
-              <div className="empty-state compact"><p>No assignments match that search.</p></div>
-            ) : visibleAssignments.map((assignment) => (
-              <button
-                type="button"
-                className={`assignment-item ${selectedAssignment?.id === assignment.id ? 'active' : ''}`}
-                key={assignment.id}
-                onClick={() => openTasks(assignment)}
-              >
-                <strong>{cleanerById[assignment.cleaner_id] || 'Cleaner'}</strong>
-                <span>{templateById[String(assignment.template_id)] || 'Daily assignment'}</span>
+              <div className="empty-state compact">
+                <p>No matching assignments.</p>
+                <button className="text-button" onClick={() => { setAssignmentSearch(''); setFilter('All') }}>Clear filters</button>
+              </div>
+            ) : visibleAssignments.map(({ assignment, name, template, items, remaining, late, status }) => (
+              <button type="button" className="tasks-person" key={assignment.id}
+                aria-pressed={selectedAssignment?.id === assignment.id} onClick={() => chooseAssignment(assignment)}>
+                <span className="tasks-avatar" aria-hidden="true">{name.split(/\s+/).slice(0,2).map(part => part[0]).join('').toUpperCase()}</span>
+                <span><strong>{name}</strong><small>{templateById[assignment.template_id] || items[0]?.task_name || template}
+                  {items[0]?.room_id && ` · Room ${items[0].room_id}`}</small></span>
+                <small data-status={status}>{late ? `${late} overdue` : remaining ? `${remaining} left` : items.length ? 'Done' : 'No tasks'}</small>
               </button>
             ))}
           </div>
         </aside>
 
         <div className="task-panel">
-          {selectedAssignment ? (
+          {selectedAssignment && <button type="button" className="text-button tasks-back" onClick={showList}>← All assignments</button>}
+          {opening ? <p role="status">Loading tasks...</p> : selectedAssignment ? (
             <>
               <div className="panel-heading">
                 <div>
-                  <p className="eyebrow">{formatDate(workDate)} · Step 3</p>
+                  <p className="eyebrow">{formatDate(workDate)}</p>
                   <h3>{cleanerById[selectedAssignment.cleaner_id] || 'Cleaner'}</h3>
                   <p className="field-hint">{templateById[String(selectedAssignment.template_id)] || 'Daily assignment'}</p>
                 </div>
@@ -772,7 +842,7 @@ export default function DailyTasksPage() {
                   </span>
                   <button
                     type="button"
-                    className="primary-button danger-button"
+                    className="text-button tasks-remove"
                     disabled={removingAssignmentId === selectedAssignment.id}
                     onClick={() => removeAssignment(selectedAssignment)}
                   >
@@ -903,8 +973,21 @@ export default function DailyTasksPage() {
               )}
             </>
           ) : (
-            <div className="empty-state">
-              <p>Select or create an assignment to edit its daily tasks.</p>
+            <div className="tasks-overview">
+              <h3>{term || filter !== 'All' ? 'Matching tasks' : 'Daily tasks'}</h3>
+              <p className="field-hint">
+                {loading ? 'Loading tasks...' : overview.length ? 'Select a task to open its assignment.'
+                  : term || filter !== 'All' ? 'No tasks match these filters.'
+                  : 'No tasks for this date. Use Assign tasks to get started.'}
+              </p>
+              {!loading && overview.map(({ assignment, name, item }, index) => (
+                  <button className="tasks-person" key={index} onClick={() => chooseAssignment(assignment)}>
+                    <span><strong>{item.task_name}</strong><small>{[name, item.branch_id, item.room_id && `Room ${item.room_id}`].filter(Boolean).join(' · ')}</small></span>
+                    <small data-status={item.done ? 'Done' : item.late ? 'Overdue' : 'Open'}>
+                      {item.done ? 'Done' : `${item.late ? 'Overdue' : 'Due'} ${item.finish_by?.slice(0,5) || ''}`}
+                    </small>
+                  </button>
+                ))}
             </div>
           )}
         </div>

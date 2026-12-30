@@ -254,6 +254,7 @@ export default function RoomStatusPage() {
             const key = roomKey(run.branch_id, run.room_id)
             const room = roomByKey.get(key)
             if (!['clean_start', 'clean_finished'].includes(room?.current_status)) continue
+            if (room.current_status === 'clean_start' && run.state !== 'in_progress') continue
             if (workersByRoom[key]) continue
             workersByRoom[key] = {
               cleanerId: run.cleaner_id,
@@ -279,6 +280,7 @@ export default function RoomStatusPage() {
           }
           const run = runByTaskId.get(task.id)
           const room = roomByKey.get(roomKey(branchId, roomId))
+          if (room?.current_status === 'clean_start' && run?.state !== 'in_progress') continue
           if (room?.current_status === 'check_out' && (run || !matchesCheckout(task, room))) continue
           const assignment = assignmentById.get(task.assignment_id)
           const cleanerId = run?.cleaner_id || assignment?.cleaner_id
@@ -919,7 +921,7 @@ export default function RoomStatusPage() {
         if (room.current_status === 'clean_start' || room.current_status === 'clean_finished') {
           return worker
             ? <span>{worker.cleanerName}</span>
-            : <span className="field-hint">Staff assignment not found</span>
+            : <span className="field-hint">{room.current_status === 'clean_start' ? 'No active cleaning run found' : 'Staff assignment not found'}</span>
         }
         if (room.current_status !== 'check_out') {
           return <span className="field-hint">Not assigned</span>

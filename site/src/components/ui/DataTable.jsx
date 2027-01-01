@@ -1,6 +1,7 @@
 import EmptyState from './EmptyState'
 
 export default function DataTable({
+  className = '',
   columns = [],
   rows = [],
   rowKey = (row, idx) => row.id ?? idx,
@@ -16,7 +17,7 @@ export default function DataTable({
   }
 
   return (
-    <div className="wt-table-wrap">
+    <div className={`wt-table-wrap ${className}`.trim()}>
       <table className="wt-table">
         <thead>
           <tr>
@@ -52,7 +53,7 @@ export default function DataTable({
               onClick={onRowClick ? () => onRowClick(row) : undefined}
             >
               {columns.map((col) => (
-                <td key={col.key} className={col.align === 'right' ? 'is-right' : ''}>
+                <td data-label={col.label} key={col.key} className={col.align === 'right' ? 'is-right' : ''}>
                   {col.render ? col.render(row) : row[col.key]}
                 </td>
               ))}

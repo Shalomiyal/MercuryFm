@@ -41,3 +41,18 @@ it('keeps an unstarted exchange assignment visible for review while the room say
   expect(matchesCheckout(exchange, cleaning)).toBe(false)
   expect(visible(exchange, 'completed', cleaning)).toBe(false)
 })
+
+it('uses the local work day even when UTC is still yesterday', async () => {
+  const { localWorkDate } = await import('../src/lib/checkout')
+  const date = new Date(2027, 0, 1, 0, 15)
+  expect(localWorkDate(date)).toBe('2027-01-01')
+})
+
+it('accepts PostgreSQL checkout precision for the same instant in Colombo', () => {
+  const assignment = { ...task, daily_task_field_values: [
+    { field_name: '__checkout__', field_value: '2026-12-29T13:18:00.123456Z' },
+  ] }
+  expect(visible(assignment, 'not_started', {
+    ...room, status_time: '2026-12-29T18:48:00.123456+05:30',
+  })).toBe(true)
+})

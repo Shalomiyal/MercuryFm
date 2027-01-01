@@ -1,4 +1,4 @@
-import { matchesCheckout, visibleStaffTask, loadAssignmentPages, staffTaskRun as taskRunOf, staffTaskLocation } from '../lib/checkout.js'
+import { localWorkDate, matchesCheckout, visibleStaffTask, loadAssignmentPages, staffTaskRun as taskRunOf, staffTaskLocation } from '../lib/checkout.js'
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import {
@@ -28,11 +28,7 @@ import TaskResetModal from '../components/TaskResetModal'
 import { useToast } from '../components/ui/ToastProvider'
 
 function today() {
-  const now = new Date()
-  const y = now.getFullYear()
-  const m = String(now.getMonth() + 1).padStart(2, '0')
-  const d = String(now.getDate()).padStart(2, '0')
-  return `${y}-${m}-${d}`
+  return localWorkDate(new Date())
 }
 
 function yesterday() {
@@ -160,8 +156,8 @@ export default function CleanerTasksPage() {
   const [detailsSaving, setDetailsSaving] = useState(false)
   const [resetTask, setResetTask] = useState(null)
 
-  async function loadTasks() {
-    setLoading(true)
+  async function loadTasks(background = false) {
+    if (background !== true) setLoading(true)
     setError('')
     // Ensure the JWT is fresh — getSession returns cached (possibly expired) token,
     // so call getUser which forces a refresh if needed.
@@ -197,7 +193,12 @@ export default function CleanerTasksPage() {
       orgDb.from('rooms').select('room_id, branch_id, current_status, status_time').order('branch_id').order('room_id'),
     ])
     if (!branchResult.error) setBranches(branchResult.data || [])
-    if (!roomResult.error) setRooms(roomResult.data || [])
+    if (roomResult.error) {
+      setError(friendlyError(roomResult.error))
+      setLoading(false)
+      return
+    }
+    setRooms(roomResult.data || [])
 
     const loadAssignments = (columns) => loadAssignmentPages((from, to) =>
       orgDb.from('daily_assignments')
@@ -208,7 +209,7 @@ export default function CleanerTasksPage() {
         .range(from, to))
     let result = await loadAssignments('id, work_date, daily_tasks(id, task_name, start_by, finish_by, branch_id, room_id, daily_task_field_values(id, field_name, field_value, sort_order), task_runs(id, run_date, cleaner_id, branch_id, room_id, started_at, start_photo_id, finished_at, finish_video_id, state, start_photo:media!start_photo_id(storage_path, thumb_path), finish_video:media!finish_video_id(storage_path, thumb_path))))')
     if (result.error && isSchemaError(result.error)) {
-      result = await loadAssignments('id, work_date, daily_tasks(id, task_name, finish_by, branch_id, room_id, task_runs(id, run_date, cleaner_id, started_at, start_photo_id, finished_at, finish_video_id, state))')
+      result = await loadAssignments('id, work_date, daily_tasks(id, task_name, finish_by, branch_id, room_id, daily_task_field_values(field_name, field_value), task_runs(id, run_date, cleaner_id, started_at, start_photo_id, finished_at, finish_video_id, state))')
     }
     if (result.error) {
       setError(friendlyError(result.error))
@@ -248,6 +249,22 @@ export default function CleanerTasksPage() {
   useEffect(() => {
     loadTasks()
   }, [revision])
+
+  // Some tenant schemas do not publish realtime changes.
+  useEffect(() => {
+    if (selectedTask || loading) return
+    let pending = false
+    const timer = setInterval(async () => {
+      if (document.hidden || pending) return
+      pending = true
+      try {
+        await loadTasks(true)
+      } finally {
+        pending = false
+      }
+    }, 30000)
+    return () => clearInterval(timer)
+  }, [selectedTask, loading])
 
   const visibleTasks = useMemo(
     () => filter === 'all' ? tasks : tasks.filter((task) => taskState(task) === filter),

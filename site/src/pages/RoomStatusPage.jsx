@@ -1,4 +1,4 @@
-import { matchesCheckout } from '../lib/checkout.js'
+import { confirmRoomAssignment, matchesCheckout, loadAssignmentPages, localWorkDate } from '../lib/checkout.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from '../contexts/AuthContext'
 import { useDataRefresh } from '../contexts/DataRefreshContext'
@@ -162,18 +162,18 @@ export default function RoomStatusPage() {
         .select('room_id, branch_id, current_status, status_time, updated_at')
         .order('room_id'),
       orgDb.from('members').select('id, full_name, role, is_active'),
-      orgDb
+      loadAssignmentPages((from, to) => orgDb
         .from('daily_assignments')
         .select('id, cleaner_id')
         // Cleaning can remain active across midnight, so keep the worker visible
         // until the room itself returns to Ready.
         .order('id', { ascending: false })
-        .limit(300),
-      orgDb
+        .range(from, to)),
+      loadAssignmentPages((from, to) => orgDb
         .from('task_runs')
         .select('daily_task_id, cleaner_id, branch_id, room_id, started_at, state')
         .order('started_at', { ascending: false })
-        .limit(500),
+        .range(from, to)),
       orgDb
         .from('room_exchanges')
         .select('id, from_room_id, to_room_id, branch_id, clean_status, exchanged_at')
@@ -200,10 +200,11 @@ export default function RoomStatusPage() {
       setPendingExchangesByRoom(pendingByRoom)
     }
 
-    if (memberResult.error || assignmentResult.error) {
+    const workersByRoom = {}
+    if (memberResult.error || assignmentResult.error || taskRunResult.error) {
       setCleaners([])
       setRoomCleaningWorkers({})
-      setRoomTaskError(friendlyError(memberResult.error || assignmentResult.error))
+      setRoomTaskError(friendlyError(memberResult.error || assignmentResult.error || taskRunResult.error))
     } else {
       const members = memberResult.data || []
       const eligibleCleanersRes = await fetchCleanerEligibleMembers(orgDb, { activeOnly: true })
@@ -215,28 +216,16 @@ export default function RoomStatusPage() {
 
       const assignments = assignmentResult.data || []
       const assignmentById = new Map(assignments.map((item) => [item.id, item]))
-      let taskResult = await orgDb
+      const taskResult = await loadAssignmentPages((from, to) => orgDb
         .from('daily_tasks')
         .select('id, assignment_id, task_name, branch_id, room_id, daily_task_field_values(field_name, field_value)')
         .order('id', { ascending: false })
-        .limit(1000)
-      if (
-        taskResult.error &&
-        String(taskResult.error.message || '').toLowerCase().includes('daily_task_field_values')
-      ) {
-        taskResult = await orgDb
-          .from('daily_tasks')
-          .select('id, assignment_id, task_name, branch_id, room_id')
-          .order('id', { ascending: false })
-          .limit(1000)
-      }
-
+        .range(from, to))
       if (taskResult.error) {
         setRoomCleaningWorkers({})
         setRoomTaskError(friendlyError(taskResult.error))
       } else {
         const memberNameById = new Map(members.map((member) => [member.id, member.full_name]))
-        const workersByRoom = {}
         const roomByKey = new Map((roomResult.data || []).map((room) => [
           roomKey(room.branch_id, room.room_id),
           room,
@@ -357,7 +346,7 @@ export default function RoomStatusPage() {
             .eq('org_id', profile?.org_id)
             .eq('role', 'org_admin'),
         ])
-        if (memberResult.error) throw memberResult.error
+    if (memberResult.error) throw memberResult.error
         if (orgAdminResult.error) throw orgAdminResult.error
 
         const usersById = new Map()
@@ -715,10 +704,11 @@ export default function RoomStatusPage() {
       setUploadProgress(95)
 
       // Update room status — link the first uploaded photo when available
+      const statusTime = new Date().toISOString()
       await setRoomStatus({
         roomId: actionRoom.room_id,
         status: actionType,
-        statusTime: new Date().toISOString(),
+        statusTime,
         profileId: userId,
         mediaId: firstMediaId,
       })
@@ -728,7 +718,7 @@ export default function RoomStatusPage() {
         tone: 'success',
       })
       closeActionModal()
-      if (actionType === 'check_out') openAssignStaff({ ...actionRoom, current_status: 'check_out' })
+      if (actionType === 'check_out') openAssignStaff({ ...actionRoom, current_status: 'check_out', status_time: statusTime })
       await loadRooms()
     } catch (err) {
       setFormError(friendlyError(err))
@@ -834,8 +824,8 @@ export default function RoomStatusPage() {
       setAssignError('Select a cleaning staff member.')
       return
     }
-    if (!['check_out', 'clean_start'].includes(roomToAssign.current_status)) {
-      setAssignError('Staff can only be assigned after checkout or while cleaning is active.')
+    if (roomToAssign.current_status !== 'check_out' || !roomToAssign.status_time) {
+      setAssignError('Refresh the room list and select a checked-out room.')
       return
     }
 
@@ -846,8 +836,8 @@ export default function RoomStatusPage() {
 
     setAssignSaving(true)
     try {
-      const { error: rpcError } = await supabase.rpc('assign_room_clean_task', {
-        p_work_date: startedAt.toISOString().slice(0, 10),
+      const { data: taskId, error: rpcError } = await supabase.rpc('assign_room_clean_task', {
+        p_work_date: localWorkDate(startedAt),
         p_cleaner_id: assignCleanerId,
         p_branch_id: roomToAssign.branch_id,
         p_room_id: roomToAssign.room_id,
@@ -856,13 +846,14 @@ export default function RoomStatusPage() {
       })
       if (rpcError) throw rpcError
 
+      await confirmRoomAssignment(await db(), taskId, roomToAssign, assignCleanerId)
+      await loadRooms()
       const cleanerName = cleaners.find((cleaner) => cleaner.id === assignCleanerId)?.full_name
       setRoomToAssign(null)
       setAssignCleanerId('')
       toast(`Room ${roomToAssign.room_id} cleaning task assigned${cleanerName ? ` to ${cleanerName}` : ''}.`, {
         tone: 'success',
       })
-      await loadRooms()
     } catch (assignError) {
       setAssignError(friendlyError(assignError))
     } finally {
@@ -927,15 +918,15 @@ export default function RoomStatusPage() {
           return <span className="field-hint">Not assigned</span>
         }
         if (!canManageStatus) return worker?.cleanerName || 'Not assigned'
-        if (worker) return <span>{worker.cleanerName}</span>
         return (
           <div className="room-clean-assignment">
+            {worker && <span>{worker.cleanerName}</span>}
             <button
               type="button"
               className="secondary-button"
               onClick={() => openAssignStaff(room)}
             >
-              Assign staff
+              {worker ? 'Reassign' : 'Assign staff'}
             </button>
           </div>
         )
@@ -1085,6 +1076,7 @@ export default function RoomStatusPage() {
   const roomsContent = (
     <>
       <DataTable
+        className="room-task-table"
         columns={columns}
         rows={roomPagination.visible(visibleRooms)}
         rowKey={(room) => `${room.branch_id}:${room.room_id}`}

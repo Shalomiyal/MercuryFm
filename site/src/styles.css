@@ -6318,3 +6318,56 @@ body {
   border-radius: 8px;
   background: var(--color-surface-subtle, var(--color-surface));
 }
+
+@media (max-width: 1150px) {
+  .room-task-table .wt-table,
+  .room-task-table tbody {
+    display: block;
+    min-width: 0;
+  }
+  .room-task-table thead {
+    display: block;
+  }
+  .room-task-table thead tr {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .room-task-table thead th:nth-child(4),
+  .room-task-table thead th:last-child {
+    display: none;
+  }
+  .room-task-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+    padding: 16px;
+    border-bottom: 1px solid var(--color-border);
+  }
+  .room-task-table .wt-table tbody td {
+    padding: 0;
+    border: 0;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .room-task-table td::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 12px;
+    opacity: .75;
+    margin-bottom: 5px;
+  }
+  .room-task-table .table-actions,
+  .room-task-table .room-clean-assignment {
+    flex-wrap: wrap;
+    justify-content: flex-start !important;
+  }
+}
+@media (max-width: 650px) {
+  .room-task-table tbody tr {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .room-task-table td:last-child {
+    grid-column: 1 / -1;
+  }
+}
